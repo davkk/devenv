@@ -182,7 +182,7 @@ function M.spawn(a)
     if live_count() >= max then
         error(("%d workers already running (NVIMCTL_MAX=%d); reuse one or stop one"):format(live_count(), max), 0)
     end
-    for _, ext in ipairs({ "busy", "done", "exit", "result" }) do os.remove(marker(name, ext)) end
+    for _, ext in ipairs({ "busy", "done", "exit", "result", "report" }) do os.remove(marker(name, ext)) end
 
     local cbuf = caller_buffer(pids)
     local buf = vim.api.nvim_create_buf(false, true)
@@ -244,6 +244,16 @@ function M.stop(a)
 end
 
 function M.alive(a) return job_of(find(a[1])) and "1" or "0" end
+
+function M.names()
+    local out = {}
+    for _, b in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.api.nvim_buf_is_valid(b) and vim.b[b].nvimctl_name then
+            out[#out + 1] = vim.b[b].nvimctl_name
+        end
+    end
+    return table.concat(out, "\n")
+end
 
 function M.cli(a)
     local cmd = table.remove(a, 1)

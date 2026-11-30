@@ -26,15 +26,23 @@ usage() {
 usage: COMMAND [ARGS]
 
   ask NAME @FILE|TEXT... [-- CMD...]   send a task and wait for the result
+  wait NAME [SECS]                     collect a result
+  list                                 show workers and their state
+  report NAME                          print the last saved report
   input NAME TEXT...                   send raw bytes to a running worker
   stop NAME                            kill a finished or stuck worker
-  done                                 worker side: end the turn
+  done [@FILE|TEXT...]                 worker side: end the turn, optionally with a report
 
 Tasks
   One argument that starts with @ names a task file. Other arguments are the task text.
-  CMD starts NAME only when that worker is dead. Call ask again with the same name for a follow-up.
-  The worker keeps its context between tasks. Give each task a goal and exact steps.
-  The first output line is done with the result, exit N, or timeout with screen lines after it.
+  CMD starts NAME only when that worker is dead. It defaults to $AI_AGENT.
+  Call ask again with the same name for a follow-up. The worker keeps its context.
+  The first output line is done, idle, exit N, or timeout with screen lines after it.
+
+Reports
+  A worker with a long report saves it and ends with: nvimctl done @FILE
+  nvimctl keeps the text as <worker>.report and wait prints it whole.
+  Without a saved report, wait prints the last lines of the worker's screen.
 
 Input
   input does not change the turn state. Use '\003' to interrupt a worker or text to steer it.
@@ -42,12 +50,15 @@ Input
   Never use input to start a task.
 
 Parallel work
-  Start each worker with ask in the background of one shell. Save each job ID.
-  Use shell wait <job ID> to collect a result. Collect the workers in any order.
-  If a wait fails or the shell dies, run wait NAME to resume.
+  Start each worker from one shell and keep each result:
+    nvimctl ask a @task-a.md > a.out &
+    nvimctl ask b @task-b.md > b.out &
+    wait
+  A job ID lives only as long as the shell that made it.
+  If that shell dies, run wait NAME to collect the result.
   A busy marker stays until a waiter collects the result.
   If the worker already finished, wait prints the result at once.
-  Use read NAME to see the screen.
+  Use list to see workers and read NAME to see the screen.
 EOF
 }
 
@@ -70,6 +81,18 @@ if [ "$cmd" = done ]; then
     [ -n "${NVIM:-}" ] || die "done runs inside a worker (NVIM is unset)"
     d=$ROOT/$(basename "$NVIM")
     mkdir -p "$d" || die "cannot write to $d"
+    if [ $# -gt 0 ]; then
+        case $1 in
+            @*)
+                f=${1#@}
+                [ -f "$f" ] && [ -r "$f" ] || die "report file not readable: $f"
+                cp "$f" "$d/$name.report" || die "cannot write $d/$name.report"
+                ;;
+            *)
+                printf '%s\n' "$*" > "$d/$name.report" || die "cannot write $d/$name.report"
+                ;;
+        esac
+    fi
     : > "$d/$name.done" || die "cannot write to $d"
     rm -f "$d/$name.busy"
     exit 0
@@ -223,7 +246,7 @@ send_chunks() {
 }
 
 wait_for() {
-    local name=$1 secs=$2 i code scr
+    local name=$1 secs=$2 i code stable previous current
     if [ ! -f "$D/$name.busy" ] && [ ! -f "$D/$name.done" ] && [ ! -f "$D/$name.exit" ]; then
         [ "$(try alive "$name")" = 1 ] && { echo idle; return 0; }
         echo "exit 1"
@@ -234,7 +257,7 @@ wait_for() {
         if [ -f "$D/$name.done" ]; then
             rm -f "$D/$name.done" "$D/$name.busy"
             echo done
-            screen "$name" 40
+            if [ -s "$D/$name.report" ]; then cat "$D/$name.report"; else screen "$name" 40; fi
             return 0
         fi
         if [ -f "$D/$name.exit" ] || [ "$(try alive "$name")" != 1 ]; then
@@ -246,6 +269,24 @@ wait_for() {
             return 1
         fi
         sleep 2
+    done
+    stable=0
+    previous=
+    for ((i = 0; i < 8; i++)); do
+        current=$(screen "$name" 1000)
+        if [ -n "$current" ] && [ "$current" = "$previous" ]; then
+            stable=$((stable + 1))
+            if [ $stable -ge 3 ]; then
+                rm -f "$D/$name.busy"
+                echo idle
+                printf '%s\n' "$current"
+                return 0
+            fi
+        else
+            stable=0
+        fi
+        previous=$current
+        sleep 1
     done
     echo timeout
     screen "$name" 20
@@ -283,13 +324,14 @@ ask)
     case $text in '!'*) die "task must not start with '!'" ;; esac
     text="You are a subagent spawned by another session.
 $text"
+    if [ ${#cmdv[@]} -eq 0 ] && [ -n "${AI_AGENT:-}" ]; then cmdv=("$AI_AGENT"); fi
     if [ "$(try alive "$name")" != 1 ]; then
-        [ ${#cmdv[@]} -gt 0 ] || die "worker '$name' is not running; add -- CMD to start it"
+        [ ${#cmdv[@]} -gt 0 ] || die "worker '$name' is not running; add -- CMD or set AI_AGENT"
         spawn_worker "$name" "${cmdv[@]}" >/dev/null
     fi
     [ -f "$D/$name.busy" ] && die "worker '$name' is busy; run: nvimctl wait $name"
     [ -f "$D/$name.done" ] && die "worker '$name' has an uncollected result; run: nvimctl wait $name"
-    rm -f "$D/$name.exit"
+    rm -f "$D/$name.exit" "$D/$name.report"
     : > "$D/$name.busy" || die "cannot write to $D"
     fail() { rm -f "$D/$name.busy"; exit 1; }
     wait_ready "$name" || fail
@@ -297,8 +339,9 @@ $text"
     step="
 Do this task and ask nothing.
 
-When this is finished, end with a short report of what you did, then run exactly this in your shell and stop:
-  nvimctl done
+When this is finished, end with a short report of what you did.
+If the full report is longer than 10 lines, write it to a file and run: nvimctl done @FILE
+Otherwise run exactly this in your shell and stop: nvimctl done
 "
     send_chunks "$name" "$step" || fail
     host_call send "$name" $'\r' >/dev/null || fail
@@ -315,8 +358,26 @@ stop)
     valid_name "${1:-}"
     name=$1
     host_call stop "$name" >/dev/null || exit 1
-    rm -f "$D/$name".busy "$D/$name".done "$D/$name".exit
+    rm -f "$D/$name.busy" "$D/$name.done" "$D/$name.exit" "$D/$name.report"
     printf 'stopped\n'
+    ;;
+list)
+    names=$(host_call names | sort)
+    if [ -z "$names" ]; then echo "no workers"; exit 0; fi
+    for n in $names; do
+        state=idle
+        [ "$(try alive "$n")" = 1 ] || state=dead
+        [ -f "$D/$n.done" ] && state=done
+        [ -f "$D/$n.busy" ] && [ "$state" = idle ] && state=busy
+        [ -f "$D/$n.report" ] && state="$state report"
+        printf '%-16s %s\n' "$n" "$state"
+    done
+    ;;
+report)
+    valid_name "${1:-}"
+    name=$1
+    [ -f "$D/$name.report" ] || die "no report for '$name'"
+    cat "$D/$name.report"
     ;;
 input|steer)
     valid_name "${1:-}"
