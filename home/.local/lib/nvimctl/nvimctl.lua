@@ -95,9 +95,6 @@ local function caller_window(pids, exes)
     return 0
 end
 
-function M.anchor_for(a) return tostring(caller_window(a[1], a[2])) end
-function M.has_caller_terminal(a) return caller_buffer(a[1]) and "1" or "0" end
-
 local shells = { sh = true, bash = true, dash = true, zsh = true, fish = true, ksh = true, ash = true }
 
 local function is_shell(name)
@@ -214,7 +211,13 @@ function M.spawn(a)
             os.remove(marker(name, "busy"))
         end,
     }
-    local ok, job = pcall(vim.api.nvim_buf_call, buf, function() return vim.fn.jobstart(argv, opts) end)
+    local function start() return vim.fn.jobstart(argv, opts) end
+    local ok, job
+    if win then
+        ok, job = pcall(vim.api.nvim_win_call, win, start)
+    else
+        ok, job = pcall(vim.api.nvim_buf_call, buf, start)
+    end
     if not ok or not job or job <= 0 then
         pcall(vim.api.nvim_buf_delete, buf, { force = true })
         error("cannot start: " .. table.concat(argv, " "), 0)

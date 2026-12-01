@@ -25,40 +25,41 @@ usage() {
     cat <<'EOF'
 usage: COMMAND [ARGS]
 
-  ask NAME @FILE|TEXT... [-- CMD...]   send a task and wait for the result
-  wait NAME [SECS]                     collect a result
+  ask NAME @FILE|TEXT... [-- CMD...]   send a task; returns at once
+  wait NAME [SECS]                     wait for the result (SECS default 110)
   list                                 show workers and their state
+  read NAME                            print the worker's screen
   report NAME                          print the last saved report
   input NAME TEXT...                   send raw bytes to a running worker
-  stop NAME                            kill a finished or stuck worker
-  done [@FILE|TEXT...]                 worker side: end the turn, optionally with a report
+  stop NAME                            kill a worker
+  done [@FILE|TEXT...]                 worker side: end the turn with a report
 
 Tasks
+  nvimctl runs only inside an nvim terminal; $NVIM names that nvim.
   One argument that starts with @ names a task file. Other arguments are the task text.
-  CMD starts NAME only when that worker is dead. It defaults to $AI_AGENT.
-  Call ask again with the same name for a follow-up. The worker keeps its context.
-  The first output line is done, idle, exit N, or timeout with screen lines after it.
+  The first ask of a worker starts it with CMD, for example: -- claude --model sonnet --permission-mode auto
+  A new worker starts in the caller's folder; use a folder the harness trusts.
+  At most NVIMCTL_MAX workers run at once (default 2).
+  Ask again with the same name for a follow-up. The worker keeps its context.
 
-Reports
-  A worker with a long report saves it and ends with: nvimctl done @FILE
-  nvimctl keeps the text as <worker>.report and wait prints it whole.
-  Without a saved report, wait prints the last lines of the worker's screen.
+Results
+  wait prints one first line:
+    done      the worker finished; its report follows
+    running   the worker is still working; run wait again
+    idle      the worker stopped without nvimctl done; its last screen lines follow
+    exit N    the worker process ended; its last screen lines follow
+  done prints one line that confirms the turn ended.
+
+Parallel work
+  nvimctl ask a @task-a.md
+  nvimctl ask b @task-b.md
+  nvimctl wait a
+  nvimctl wait b
 
 Input
   input does not change the turn state. Use '\003' to interrupt a worker or text to steer it.
   Escapes: \r \n \t \e \xHH \0NNN, \\.
   Never use input to start a task.
-
-Parallel work
-  Start each worker from one shell and keep each result:
-    nvimctl ask a @task-a.md > a.out &
-    nvimctl ask b @task-b.md > b.out &
-    wait
-  A job ID lives only as long as the shell that made it.
-  If that shell dies, run wait NAME to collect the result.
-  A busy marker stays until a waiter collects the result.
-  If the worker already finished, wait prints the result at once.
-  Use list to see workers and read NAME to see the screen.
 EOF
 }
 
@@ -95,6 +96,12 @@ if [ "$cmd" = done ]; then
     fi
     : > "$d/$name.done" || die "cannot write to $d"
     rm -f "$d/$name.busy"
+    if [ $# -gt 0 ]; then
+        n=$(wc -l < "$d/$name.report" | tr -d '[:space:]')
+        echo "nvimctl: turn ended, report saved ($n lines)"
+    else
+        echo "nvimctl: turn ended"
+    fi
     exit 0
 fi
 
@@ -123,13 +130,6 @@ rpc() { rpc_on "$SOCK" "$@"; }
 
 nvim_live() { nvim --headless --server "$1" --remote-expr '1' </dev/null >/dev/null 2>&1; }
 
-sockets() {
-    local s
-    for s in "${XDG_RUNTIME_DIR:-/tmp}"/nvim.*.0 "${TMPDIR:-/tmp}"/nvim.*/*/nvim.*.0 "${TMPDIR:-/tmp}"/nvim.*.0; do
-        [ -S "$s" ] && echo "$s"
-    done
-}
-
 # Caller identity: pid chain and non-shell command names, from ps on both
 # Linux and macOS. Passed to nvim so spawn can find the caller's window.
 pids= exes=
@@ -153,41 +153,10 @@ ancestry() {
     done
 }
 
-scan_sockets() {
-    local s out
-    while read -r s; do
-        out=$(rpc_on "$s" anchor_for "$pids" "$exes" 2>/dev/null) || continue
-        case $out in "" | 0) ;; *) echo "$s"; return 0 ;; esac
-    done < <(sockets)
-    return 1
-}
-
 ancestry
-SOCK=${NVIM:-}
-notes= guards=
-if [ -n "$SOCK" ]; then
-    if [ ! -S "$SOCK" ] || ! nvim_live "$SOCK"; then
-        notes+="NVIM='$SOCK' is not a live socket"$'\n'
-        SOCK=
-    fi
-fi
-if [ -z "$SOCK" ]; then
-    SOCK=$(scan_sockets) || SOCK=
-    if [ -n "$SOCK" ]; then
-        [ -n "${NVIM:-}" ] && notes+="using the instance that hosts the caller's terminal: $SOCK"$'\n'
-    else
-        notes+="no live nvim hosts this terminal; run nvimctl inside nvim or export NVIM=<socket>"$'\n'
-    fi
-fi
-if [ -n "$SOCK" ]; then
-    while read -r s; do
-        [ "$s" = "$SOCK" ] && continue
-        [ "$(rpc_on "$s" has_caller_terminal "$pids" 2>/dev/null)" = 1 ] || continue
-        guards+="the caller's terminal is in $s but nvimctl is driving $SOCK; export NVIM=$s"$'\n'
-    done < <(sockets)
-fi
-[ -z "$notes$guards" ] || die "$(printf '%s' "$notes$guards" | sed '/^$/d')"
-[ -n "$SOCK" ] || die "no nvim instance; run nvimctl inside nvim or export NVIM=<socket>"
+[ -n "${NVIM:-}" ] || die "run nvimctl inside an nvim terminal (NVIM is unset)"
+[ -S "$NVIM" ] && nvim_live "$NVIM" || die "run nvimctl inside an nvim terminal (NVIM=$NVIM is not a live nvim)"
+SOCK=$NVIM
 
 D=$ROOT/$(basename "$SOCK")
 mkdir -p "$D" || die "cannot write to $D"
@@ -248,7 +217,7 @@ send_chunks() {
 wait_for() {
     local name=$1 secs=$2 i code stable previous current
     if [ ! -f "$D/$name.busy" ] && [ ! -f "$D/$name.done" ] && [ ! -f "$D/$name.exit" ]; then
-        [ "$(try alive "$name")" = 1 ] && { echo idle; return 0; }
+        [ "$(try alive "$name")" = 1 ] && { echo idle; screen "$name" 20; return 0; }
         echo "exit 1"
         screen "$name" 20
         return 1
@@ -257,7 +226,7 @@ wait_for() {
         if [ -f "$D/$name.done" ]; then
             rm -f "$D/$name.done" "$D/$name.busy"
             echo done
-            if [ -s "$D/$name.report" ]; then cat "$D/$name.report"; else screen "$name" 40; fi
+            if [ -s "$D/$name.report" ]; then cat "$D/$name.report"; else echo "(no report)"; fi
             return 0
         fi
         if [ -f "$D/$name.exit" ] || [ "$(try alive "$name")" != 1 ]; then
@@ -279,7 +248,7 @@ wait_for() {
             if [ $stable -ge 3 ]; then
                 rm -f "$D/$name.busy"
                 echo idle
-                printf '%s\n' "$current"
+                screen "$name" 20
                 return 0
             fi
         else
@@ -288,9 +257,8 @@ wait_for() {
         previous=$current
         sleep 1
     done
-    echo timeout
-    screen "$name" 20
-    return 1
+    echo running
+    return 0
 }
 
 spawn_worker() {
@@ -324,9 +292,8 @@ ask)
     case $text in '!'*) die "task must not start with '!'" ;; esac
     text="You are a subagent spawned by another session.
 $text"
-    if [ ${#cmdv[@]} -eq 0 ] && [ -n "${AI_AGENT:-}" ]; then cmdv=("$AI_AGENT"); fi
     if [ "$(try alive "$name")" != 1 ]; then
-        [ ${#cmdv[@]} -gt 0 ] || die "worker '$name' is not running; add -- CMD or set AI_AGENT"
+        [ ${#cmdv[@]} -gt 0 ] || die "worker '$name' is not running; start it with: nvimctl ask $name <task> -- <harness command>, for example -- claude --model sonnet --permission-mode auto"
         spawn_worker "$name" "${cmdv[@]}" >/dev/null
     fi
     [ -f "$D/$name.busy" ] && die "worker '$name' is busy; run: nvimctl wait $name"
@@ -339,13 +306,13 @@ $text"
     step="
 Do this task and ask nothing.
 
-When this is finished, end with a short report of what you did.
-If the full report is longer than 10 lines, write it to a file and run: nvimctl done @FILE
-Otherwise run exactly this in your shell and stop: nvimctl done
+When it is finished, end your turn with exactly one command:
+nvimctl done \"<one-line result>\"
+or, if the report is longer than one line, write it to a file and run: nvimctl done @FILE
 "
     send_chunks "$name" "$step" || fail
     host_call send "$name" $'\r' >/dev/null || fail
-    wait_for "$name" "$TIMEOUT"
+    echo sent
     ;;
 wait)
     valid_name "${1:-}"
@@ -379,7 +346,7 @@ report)
     [ -f "$D/$name.report" ] || die "no report for '$name'"
     cat "$D/$name.report"
     ;;
-input|steer)
+input)
     valid_name "${1:-}"
     name=$1
     shift
