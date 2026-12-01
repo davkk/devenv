@@ -6,14 +6,14 @@ if command -v fzf &>/dev/null; then
     exit 0
 fi
 
-if [[ ! -d "$CODEDIR/fzf/.git" ]]; then
-    git clone https://github.com/junegunn/fzf "$CODEDIR/fzf"
+if [[ ! -d "$VENDORDIR/fzf/.git" ]]; then
+    git clone https://github.com/junegunn/fzf "$VENDORDIR/fzf"
 fi
 
-cd "$CODEDIR/fzf"
+cd "$VENDORDIR/fzf"
 git fetch
 git checkout v0.70.0
 
 ./install --bin
 
-ln -sf "$CODEDIR/fzf/bin/fzf" "$BINDIR/fzf"
+ln -sf "$VENDORDIR/fzf/bin/fzf" "$BINDIR/fzf"

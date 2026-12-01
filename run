@@ -20,6 +20,8 @@ export OPTDIR="${HOME}/.local/opt"
 mkdir -p $OPTDIR
 export CODEDIR="${HOME}/code"
 mkdir -p $CODEDIR
+export VENDORDIR="${HOME}/vendor"
+mkdir -p $VENDORDIR
 
 source "$lib_file"
 

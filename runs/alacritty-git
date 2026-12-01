@@ -23,11 +23,11 @@ case "$OS" in
     ubuntu) sudo apt-get install -y cmake g++ pkg-config libfontconfig1-dev libxcb-xfixes0-dev libxkbcommon-dev python3 ;;
 esac
 
-if [[ ! -d "$CODEDIR/alacritty/.git" ]]; then
-    git clone https://github.com/alacritty/alacritty "$CODEDIR/alacritty"
+if [[ ! -d "$VENDORDIR/alacritty/.git" ]]; then
+    git clone https://github.com/alacritty/alacritty "$VENDORDIR/alacritty"
 fi
 
-cd "$CODEDIR/alacritty"
+cd "$VENDORDIR/alacritty"
 git fetch
 git checkout 96f488dd3fb08e636cb6a01818891ae2044184be
 
