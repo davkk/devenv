@@ -25,7 +25,7 @@ usage() {
     cat <<'EOF'
 usage: COMMAND [ARGS]
 
-  ask NAME @FILE|TEXT... [-- CMD...]   send a task; returns at once
+  ask NAME @FILE|TEXT... [-- CMD...]   send a task; returns at once; redirects a busy worker
   wait NAME [SECS]                     wait for the result (SECS default 110)
   list                                 show workers and their state
   read NAME                            print the worker's screen
@@ -44,11 +44,11 @@ Tasks
 
 Results
   wait prints one first line:
-    done      the worker finished; its report follows
-    running   the worker is still working; run wait again
-    idle      the worker stopped without nvimctl done; its last screen lines follow
+    done      the worker ran nvimctl done; its report follows
+    running   no done yet; the last screen lines follow. Read them, then wait again
     exit N    the worker process ended; its last screen lines follow
   done prints one line that confirms the turn ended.
+  nvimctl does not read meaning from the screen. Only done ends a turn.
 
 Parallel work
   nvimctl ask a @task-a.md
@@ -57,7 +57,11 @@ Parallel work
   nvimctl wait b
 
 Input
-  input does not change the turn state. Use '\003' to interrupt a worker or text to steer it.
+  input sends raw text and does not change the turn state.
+  ask on a worker without done exits 1 with 'busy'. To redirect it, interrupt it with
+  input (for example '\e'), tell it with input to run nvimctl done, then wait, then ask.
+  If the worker stopped without done, tell it the same: nvimctl input NAME 'Run nvimctl done.\r'
+  Never send Ctrl-C ('\003'): it ends a Claude Code worker, and its processes may keep running.
   Escapes: \r \n \t \e \xHH \0NNN, \\.
   Never use input to start a task.
 EOF
@@ -215,13 +219,7 @@ send_chunks() {
 }
 
 wait_for() {
-    local name=$1 secs=$2 i code stable previous current
-    if [ ! -f "$D/$name.busy" ] && [ ! -f "$D/$name.done" ] && [ ! -f "$D/$name.exit" ]; then
-        [ "$(try alive "$name")" = 1 ] && { echo idle; screen "$name" 20; return 0; }
-        echo "exit 1"
-        screen "$name" 20
-        return 1
-    fi
+    local name=$1 secs=$2 i code
     for ((i = 0; i <= secs; i += 2)); do
         if [ -f "$D/$name.done" ]; then
             rm -f "$D/$name.done" "$D/$name.busy"
@@ -237,27 +235,10 @@ wait_for() {
             screen "$name" 20
             return 1
         fi
-        sleep 2
-    done
-    stable=0
-    previous=
-    for ((i = 0; i < 8; i++)); do
-        current=$(screen "$name" 1000)
-        if [ -n "$current" ] && [ "$current" = "$previous" ]; then
-            stable=$((stable + 1))
-            if [ $stable -ge 3 ]; then
-                rm -f "$D/$name.busy"
-                echo idle
-                screen "$name" 20
-                return 0
-            fi
-        else
-            stable=0
-        fi
-        previous=$current
-        sleep 1
+        [ $i -lt "$secs" ] && sleep 2
     done
     echo running
+    screen "$name" 5
     return 0
 }
 
@@ -290,25 +271,21 @@ ask)
     fi
     [ -n "$text" ] || die "empty task"
     case $text in '!'*) die "task must not start with '!'" ;; esac
-    text="You are a subagent spawned by another session.
+    text="You are a subagent. Don't run memo.
 $text"
     if [ "$(try alive "$name")" != 1 ]; then
         [ ${#cmdv[@]} -gt 0 ] || die "worker '$name' is not running; start it with: nvimctl ask $name <task> -- <harness command>, for example -- claude --model sonnet --permission-mode auto"
         spawn_worker "$name" "${cmdv[@]}" >/dev/null
     fi
-    [ -f "$D/$name.busy" ] && die "worker '$name' is busy; run: nvimctl wait $name"
     [ -f "$D/$name.done" ] && die "worker '$name' has an uncollected result; run: nvimctl wait $name"
+    [ -f "$D/$name.busy" ] && die "busy: worker '$name' has not run nvimctl done; wait, or see 'Input' in nvimctl --help"
     rm -f "$D/$name.exit" "$D/$name.report"
     : > "$D/$name.busy" || die "cannot write to $D"
     fail() { rm -f "$D/$name.busy"; exit 1; }
     wait_ready "$name" || fail
     send_chunks "$name" "$text" || fail
     step="
-Do this task and ask nothing.
-
-When it is finished, end your turn with exactly one command:
-nvimctl done \"<one-line result>\"
-or, if the report is longer than one line, write it to a file and run: nvimctl done @FILE
+If blocked, say so in the report. End the turn with: nvimctl done \"<one-line result>\" (or nvimctl done @FILE for a longer report)
 "
     send_chunks "$name" "$step" || fail
     host_call send "$name" $'\r' >/dev/null || fail
@@ -332,10 +309,10 @@ list)
     names=$(host_call names | sort)
     if [ -z "$names" ]; then echo "no workers"; exit 0; fi
     for n in $names; do
-        state=idle
-        [ "$(try alive "$n")" = 1 ] || state=dead
-        [ -f "$D/$n.done" ] && state=done
-        [ -f "$D/$n.busy" ] && [ "$state" = idle ] && state=busy
+        if [ "$(try alive "$n")" != 1 ]; then state=dead
+        elif [ -f "$D/$n.done" ]; then state=done
+        elif [ -f "$D/$n.busy" ]; then state=busy
+        else state=free; fi
         [ -f "$D/$n.report" ] && state="$state report"
         printf '%-16s %s\n' "$n" "$state"
     done
