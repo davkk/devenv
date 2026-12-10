@@ -150,6 +150,114 @@ local function live_count()
     return n
 end
 
+-- Tab of an agent: where it is shown, else where it was started.
+local function tab_of(b)
+    for _, w in ipairs(vim.fn.win_findbuf(b)) do return vim.api.nvim_win_get_tabpage(w) end
+    local t = vim.b[b].nvimctl_tab
+    if t and vim.api.nvim_tabpage_is_valid(t) then return t end
+end
+
+-- Agent CLIs that count toward a tab's limit when they run in any terminal,
+-- named by nvimctl or not.
+local agent_exes = {}
+for e in (os.getenv("NVIMCTL_AGENTS") or "claude codex opencode pi"):gmatch("%S+") do agent_exes[e] = true end
+
+-- Buffers whose terminal runs an agent: every named agent, plus unnamed
+-- terminals with an agent CLI in their process tree. One ps call.
+local function agent_bufs()
+    local set = {}
+    local kids, comm = {}, {}
+    local ok, out = pcall(vim.fn.system, { "ps", "-A", "-o", "pid=,ppid=,comm=" })
+    if ok and out then
+        for line in tostring(out):gmatch("[^\n]+") do
+            local p, pp, c = line:match("^%s*(%d+)%s+(%d+)%s+(.-)%s*$")
+            if p then
+                p, pp = tonumber(p), tonumber(pp)
+                comm[p] = vim.fn.fnamemodify(c, ":t")
+                kids[pp] = kids[pp] or {}
+                table.insert(kids[pp], p)
+            end
+        end
+    end
+    local function runs_agent(pid, depth)
+        if depth > 8 then return false end
+        if agent_exes[comm[pid] or ""] then return true end
+        for _, k in ipairs(kids[pid] or {}) do
+            if runs_agent(k, depth + 1) then return true end
+        end
+        return false
+    end
+    for _, tm in ipairs(terminals()) do
+        if (vim.b[tm.b].nvimctl_name and job_of(tm.b)) or runs_agent(tm.jp, 0) then set[tm.b] = true end
+    end
+    return set
+end
+
+local function tab_count(tab, bufs)
+    local n = 0
+    for b in pairs(bufs) do
+        if tab_of(b) == tab then n = n + 1 end
+    end
+    return n
+end
+
+local function touch(name, ext)
+    local f = io.open(marker(name, ext), "w")
+    if f then f:close() end
+end
+
+-- OSC 9;4 progress: 3 = busy, 0 = idle. Idle after busy ends the asked turn.
+-- Entering the terminal during an ask hands it to the user: the asker gets a
+-- takeover note instead of the user's conversation.
+local function watch(buf, name)
+    local group = vim.api.nvim_create_augroup("nvimctl_" .. buf, { clear = true })
+    vim.api.nvim_create_autocmd("TermRequest", { group = group, buffer = buf, callback = function(ev)
+        local p = (type(ev.data) == "table" and ev.data.sequence or ""):match("^\27%]9;4;(%d)")
+        if p == "0" and uv.fs_stat(marker(name, "started")) then
+            os.remove(marker(name, "started"))
+            touch(name, "done")
+        elseif p and p ~= "0" and uv.fs_stat(marker(name, "busy")) then
+            touch(name, "started")
+        end
+    end })
+    vim.api.nvim_create_autocmd("TermEnter", { group = group, buffer = buf, callback = function()
+        if not uv.fs_stat(marker(name, "busy")) or uv.fs_stat(marker(name, "done")) then return end
+        local f = io.open(marker(name, "report"), "w")
+        if f then
+            f:write(("(the user took over '%s'; this ask has no report. nvimctl read %s)\n"):format(name, name))
+            f:close()
+        end
+        os.remove(marker(name, "started"))
+        touch(name, "done")
+    end })
+end
+
+function M.whoami(a)
+    local b = caller_buffer(a[1])
+    return b and vim.b[b].nvimctl_name or ""
+end
+
+-- adopt PIDS NAME: name the caller's own terminal so other agents can ask it.
+function M.adopt(a)
+    local b = caller_buffer(a[1]) or error("cannot find the terminal this runs in", 0)
+    local name = a[2]
+    local cur = vim.b[b].nvimctl_name
+    if cur == name then return name end
+    if cur then error(("this terminal is already '%s'"):format(cur), 0) end
+    local other = find(name)
+    if other and job_of(other) then error("agent '" .. name .. "' is already running", 0) end
+    if other then pcall(vim.api.nvim_buf_delete, other, { force = true }) end
+    for _, ext in ipairs({ "busy", "done", "exit", "from", "report", "started" }) do os.remove(marker(name, ext)) end
+    local job = job_of(b)
+    local ok, jp = pcall(vim.fn.jobpid, job)
+    vim.b[b].nvimctl = ok and exe_of(jp) or "?"
+    vim.b[b].nvimctl_name = name
+    vim.b[b].nvimctl_adopted = true
+    vim.b[b].nvimctl_tab = tab_of(b)
+    watch(b, name)
+    return name
+end
+
 -- Rightmost window in a tab, matching the old `botright vnew` placement
 -- without entering the new window.
 local function rightmost_window(tab)
@@ -164,24 +272,43 @@ local function rightmost_window(tab)
     return best
 end
 
--- spawn CWD PIDS EXES NAME LAYOUT MAX CMD...
+-- spawn CWD PIDS EXES NAME LAYOUT MAX TABMAX NEWTAB CMD...
 function M.spawn(a)
     local cwd, pids, exes, name = a[1], a[2], a[3], a[4]
-    local layout, max = a[5], tonumber(a[6]) or 2
-    local argv = vim.list_slice(a, 7)
+    local layout, max, tabmax, newtab = a[5], tonumber(a[6]) or 6, tonumber(a[7]) or 3, a[8] == "1"
+    local argv = vim.list_slice(a, 9)
     if #argv == 0 then error("spawn needs a command", 0) end
 
     local old = find(name)
     if old then
-        if job_of(old) then error("worker '" .. name .. "' is already running", 0) end
+        if job_of(old) then error("agent '" .. name .. "' is already running", 0) end
         pcall(vim.api.nvim_buf_delete, old, { force = true })
     end
     if live_count() >= max then
-        error(("%d workers already running (NVIMCTL_MAX=%d); reuse one or stop one"):format(live_count(), max), 0)
+        error(("%d agents already running (NVIMCTL_MAX=%d); reuse one or stop one"):format(live_count(), max), 0)
     end
-    for _, ext in ipairs({ "busy", "done", "exit", "result", "report" }) do os.remove(marker(name, ext)) end
 
     local cbuf = caller_buffer(pids)
+    local anchor = caller_window(pids, exes)
+    if anchor <= 0 or not vim.api.nvim_win_is_valid(anchor) then anchor = vim.api.nvim_get_current_win() end
+    -- Fill the caller's tab, then other tabs that hold agents; open a new tab
+    -- only when all are full and the caller allowed it.
+    local tab = vim.api.nvim_win_get_tabpage(anchor)
+    local bufs = agent_bufs()
+    if cbuf then bufs[cbuf] = true end
+    if tab_count(tab, bufs) >= tabmax then
+        tab = nil
+        for _, t in ipairs(vim.api.nvim_list_tabpages()) do
+            local n = tab_count(t, bufs)
+            if n > 0 and n < tabmax then tab = t; break end
+        end
+        if not tab and not newtab then
+            error(("every agent tab is full (NVIMCTL_TAB_MAX=%d); pass -t to open a new tab, or reuse one"):format(tabmax), 0)
+        end
+    end
+    newtab = tab == nil
+    for _, ext in ipairs({ "busy", "done", "exit", "from", "report", "started" }) do os.remove(marker(name, ext)) end
+
     local buf = vim.api.nvim_create_buf(false, true)
     vim.bo[buf].bufhidden = "hide"
     vim.b[buf].nvimctl = vim.fn.fnamemodify(argv[1], ":t")
@@ -189,14 +316,27 @@ function M.spawn(a)
     vim.b[buf].nvimctl_parent = cbuf and vim.b[cbuf].nvimctl_name or nil
 
     local win
-    if layout ~= "hidden" then
-        local anchor = caller_window(pids, exes)
-        if anchor <= 0 or not vim.api.nvim_win_is_valid(anchor) then anchor = vim.api.nvim_get_current_win() end
-        local target = rightmost_window(vim.api.nvim_win_get_tabpage(anchor))
+    if newtab then
+        local cur = vim.api.nvim_get_current_tabpage()
+        local after = vim.api.nvim_tabpage_get_number(vim.api.nvim_win_get_tabpage(anchor))
+        local ok = pcall(vim.cmd, after .. "tabnew")
+        if not ok then
+            pcall(vim.api.nvim_buf_delete, buf, { force = true })
+            error("cannot open a new tab", 0)
+        end
+        tab, win = vim.api.nvim_get_current_tabpage(), vim.api.nvim_get_current_win()
+        local scratch = vim.api.nvim_win_get_buf(win)
+        vim.api.nvim_win_set_buf(win, buf)
+        pcall(vim.api.nvim_buf_delete, scratch, { force = true })
+        pcall(vim.api.nvim_set_current_tabpage, cur)
+    elseif layout ~= "hidden" then
+        local target = rightmost_window(tab)
         if target == 0 then target = anchor end
         local ok, w = pcall(vim.api.nvim_open_win, buf, false, { split = "right", win = target })
         if ok then win = w end
     end
+    vim.b[buf].nvimctl_tab = tab
+    watch(buf, name)
 
     local env = { NVIMCTL_NAME = name }
     if vim.v.servername ~= "" then env.NVIM = vim.v.servername end
@@ -242,7 +382,9 @@ function M.read(a)
 end
 
 function M.stop(a)
-    pcall(vim.api.nvim_buf_delete, worker(a[1]), { force = true })
+    local b = worker(a[1])
+    if vim.b[b].nvimctl_adopted then error(("'%s' is a session you adopted; close it yourself"):format(a[1]), 0) end
+    pcall(vim.api.nvim_buf_delete, b, { force = true })
     return "stopped"
 end
 
@@ -254,6 +396,21 @@ function M.names()
         if vim.api.nvim_buf_is_valid(b) and vim.b[b].nvimctl_name then
             out[#out + 1] = vim.b[b].nvimctl_name
         end
+    end
+    return table.concat(out, "\n")
+end
+
+-- Tab number of an agent, "-" when it has none.
+function M.tabnr(a)
+    local t = tab_of(worker(a[1]))
+    return t and tostring(vim.api.nvim_tabpage_get_number(t)) or "-"
+end
+
+-- One line per tab: number, agents counted there, limit.
+function M.tabs(a)
+    local bufs, out = agent_bufs(), {}
+    for _, t in ipairs(vim.api.nvim_list_tabpages()) do
+        out[#out + 1] = ("tab %d: %d/%s agents"):format(vim.api.nvim_tabpage_get_number(t), tab_count(t, bufs), a[1] or "?")
     end
     return table.concat(out, "\n")
 end

@@ -3,8 +3,9 @@
 set -u
 
 ROOT=${XDG_RUNTIME_DIR:-/tmp}/nvimctl
-TIMEOUT=${NVIMCTL_TIMEOUT:-110}
-MAX=${NVIMCTL_MAX:-2}
+TIMEOUT=${NVIMCTL_TIMEOUT:-540}
+MAX=${NVIMCTL_MAX:-6}
+TAB_MAX=${NVIMCTL_TAB_MAX:-3}
 LAYOUT=${NVIMCTL_LAYOUT:-split}
 
 self=$0
@@ -21,49 +22,32 @@ if base64 -w0 </dev/null >/dev/null 2>&1; then B64='base64 -w0'; else B64='base6
 
 die() { echo "nvimctl: $*" >&2; exit 1; }
 
+
 usage() {
     cat <<'EOF'
 usage: COMMAND [ARGS]
 
-  ask NAME @FILE|TEXT... [-- CMD...]   send a task; returns at once; redirects a busy worker
-  wait NAME [SECS]                     wait for the result (SECS default 110)
-  list                                 show workers and their state
-  read NAME                            print the worker's screen
-  report NAME                          print the last saved report
-  input NAME TEXT...                   send raw bytes to a running worker
-  stop NAME                            kill a worker
-  done [@FILE|TEXT...]                 worker side: end the turn with a report
+  ask [-n] [-t] NAME @FILE|TEXT... [-- CMD...]   send a task and wait for the report
+  wait NAME [SECS]                               keep waiting after 'running'; any number of waiters see the same report
+  adopt NAME                                     name your own terminal so other agents can ask you
+  list | read NAME | report NAME | stop NAME
+  input NAME TEXT...                             send raw keys (\r \e \xHH ...)
+  done --hook                                    harness stop hook: save the turn's last message as the report
 
-Tasks
-  nvimctl runs only inside an nvim terminal; $NVIM names that nvim.
-  One argument that starts with @ names a task file. Other arguments are the task text.
-  The first ask of a worker starts it with CMD, for example: -- claude --model sonnet --permission-mode auto
-  A new worker starts in the caller's folder; use a folder the harness trusts.
-  At most NVIMCTL_MAX workers run at once (default 2).
-  Ask again with the same name for a follow-up. The worker keeps its context.
-
-Results
-  wait prints one first line:
-    done      the worker ran nvimctl done; its report follows
-    running   no done yet; the last screen lines follow. Read them, then wait again
-    exit N    the worker process ended; its last screen lines follow
-  done prints one line that confirms the turn ended.
-  nvimctl does not read meaning from the screen. Only done ends a turn.
-
-Parallel work
-  nvimctl ask a @task-a.md
-  nvimctl ask b @task-b.md
-  nvimctl wait a
-  nvimctl wait b
-
-Input
-  input sends raw text and does not change the turn state.
-  ask on a worker without done exits 1 with 'busy'. To redirect it, interrupt it with
-  input (for example '\e'), tell it with input to run nvimctl done, then wait, then ask.
-  If the worker stopped without done, tell it the same: nvimctl input NAME 'Run nvimctl done.\r'
-  Never send Ctrl-C ('\003'): it ends a Claude Code worker, and its processes may keep running.
-  Escapes: \r \n \t \e \xHH \0NNN, \\.
-  Never use input to start a task.
+  First ask starts the agent with CMD, e.g. -- claude --model sonnet --permission-mode auto
+  It opens as a split in your tab, else in another agent tab with room; -t allows a new tab when all are full.
+  ask prints the report and exits 0. After SECS (NVIMCTL_TIMEOUT, default 540) it prints
+  'running' and the last screen lines, exit 2: run wait. SECS 0 waits until the turn ends.
+  Agent died: 'exit N', exit 1.
+  -n sends only and hands the agent off; collect with wait, or never.
+  Cheapest wait: run NVIMCTL_TIMEOUT=0 nvimctl ask ... in the background; you get one result, no polling.
+  Follow-ups: ask the same name; the agent keeps its context.
+  Limits: NVIMCTL_TAB_MAX (3) agents per tab, NVIMCTL_MAX (6) in all. A tab counts every terminal
+  running an agent CLI (NVIMCTL_AGENTS: claude codex opencode pi), yours included. list shows the counts.
+  You cannot ask yourself or an agent that is waiting on you.
+  If the user types into an agent during an ask, the ask ends with a takeover note.
+  Busy agent: input NAME '\e' ends its turn; wait NAME, then ask again.
+  Never send Ctrl-C ('\003'): it ends a Claude Code agent.
 EOF
 }
 
@@ -78,36 +62,6 @@ valid_name() {
 cmd=${1:-}
 case $cmd in "" | -h | --help | help) usage; exit 0 ;; esac
 shift
-
-# Worker side: markers only, no nvim connection.
-if [ "$cmd" = done ]; then
-    name=${NVIMCTL_NAME:-}
-    [ -n "$name" ] || die "done runs inside a worker (NVIMCTL_NAME is unset)"
-    [ -n "${NVIM:-}" ] || die "done runs inside a worker (NVIM is unset)"
-    d=$ROOT/$(basename "$NVIM")
-    mkdir -p "$d" || die "cannot write to $d"
-    if [ $# -gt 0 ]; then
-        case $1 in
-            @*)
-                f=${1#@}
-                [ -f "$f" ] && [ -r "$f" ] || die "report file not readable: $f"
-                cp "$f" "$d/$name.report" || die "cannot write $d/$name.report"
-                ;;
-            *)
-                printf '%s\n' "$*" > "$d/$name.report" || die "cannot write $d/$name.report"
-                ;;
-        esac
-    fi
-    : > "$d/$name.done" || die "cannot write to $d"
-    rm -f "$d/$name.busy"
-    if [ $# -gt 0 ]; then
-        n=$(wc -l < "$d/$name.report" | tr -d '[:space:]')
-        echo "nvimctl: turn ended, report saved ($n lines)"
-    else
-        echo "nvimctl: turn ended"
-    fi
-    exit 0
-fi
 
 rpc_on() {
     local sock=$1; shift
@@ -156,6 +110,32 @@ ancestry() {
         esac
     done
 }
+
+# Agent name of the caller: NVIMCTL_NAME for spawned agents, else the name
+# its terminal was adopted under, else empty.
+my_name() {
+    if [ -n "${NVIMCTL_NAME:-}" ]; then printf '%s\n' "$NVIMCTL_NAME"; return 0; fi
+    [ -n "${NVIM:-}" ] || return 0
+    [ -n "$pids" ] || ancestry
+    local out
+    out=$(rpc_on "$NVIM" whoami "$pids" 2>/dev/null) || return 0
+    case $out in nvimctl:*) return 0 ;; esac
+    printf '%s\n' "$out"
+}
+
+# Harness hook: end the turn with the last assistant message. Silent no-op unless an ask waits on this agent.
+if [ "$cmd" = done ] && [ "${1:-}" = --hook ]; then
+    [ -n "${NVIM:-}" ] || exit 0
+    d=$ROOT/$(basename "$NVIM")
+    [ -n "${NVIMCTL_NAME:-}" ] || ls "$d"/*.busy >/dev/null 2>&1 || exit 0
+    name=$(my_name)
+    [ -n "$name" ] || exit 0
+    { [ -f "$d/$name.started" ] || [ -f "$d/$name.done" ]; } && [ ! -s "$d/$name.report" ] || exit 0
+    msg=$(jq -r '.last_assistant_message // ."last-assistant-message" // empty' 2>/dev/null)
+    [ -n "$msg" ] && printf '%s\n' "$msg" > "$d/$name.report"
+    : > "$d/$name.done"
+    exit 0
+fi
 
 ancestry
 [ -n "${NVIM:-}" ] || die "run nvimctl inside an nvim terminal (NVIM is unset)"
@@ -219,39 +199,54 @@ send_chunks() {
 }
 
 wait_for() {
-    local name=$1 secs=$2 i code
-    for ((i = 0; i <= secs; i += 2)); do
+    local name=$1 secs=$2 i code t0
+    t0=$(cat "$D/$name.busy" 2>/dev/null); case $t0 in "" | *[!0-9]*) t0=$(date +%s) ;; esac
+    for ((i = 0; secs == 0 || i <= secs; i += 2)); do
         if [ -f "$D/$name.done" ]; then
-            rm -f "$D/$name.done" "$D/$name.busy"
-            echo done
-            if [ -s "$D/$name.report" ]; then cat "$D/$name.report"; else echo "(no report)"; fi
+            for _ in 1 2 3 4 5 6; do [ -s "$D/$name.report" ] && break; sleep 0.5; done
+            echo "[$name done after $(($(date +%s) - t0))s]"
+            rm -f "$D/$name.busy" "$D/$name.started" "$D/$name.from"
+            if [ -s "$D/$name.report" ]; then
+                cat "$D/$name.report"
+            else
+                echo "(no report: finished without one, or waiting at a prompt. Last screen lines:)"
+                screen "$name" 5
+            fi
             return 0
         fi
         if [ -f "$D/$name.exit" ] || [ "$(try alive "$name")" != 1 ]; then
             sleep 0.2
             code=$(cat "$D/$name.exit" 2>/dev/null)
-            rm -f "$D/$name.exit" "$D/$name.busy"
+            rm -f "$D/$name.exit" "$D/$name.busy" "$D/$name.from"
             echo "exit ${code:-1}"
-            screen "$name" 20
+            screen "$name" 10
             return 1
         fi
-        [ $i -lt "$secs" ] && sleep 2
+        [ "$secs" -eq 0 ] || [ $i -lt "$secs" ] && sleep 2
     done
-    echo running
-    screen "$name" 5
-    return 0
+    echo "running: nvimctl wait $name"
+    screen "$name" 3
+    return 2
 }
 
 spawn_worker() {
-    local name=$1 out
-    shift
-    out=$(host_call spawn "$PWD" "$pids" "$exes" "$name" "$LAYOUT" "$MAX" "$@") || exit 1
+    local name=$1 newtab=$2 out
+    shift 2
+    out=$(host_call spawn "$PWD" "$pids" "$exes" "$name" "$LAYOUT" "$MAX" "$TAB_MAX" "$newtab" "$@") || exit 1
     case $out in "" | *[!0-9]*) die "spawn failed: $out" ;; esac
     printf '%s\n' "$out"
 }
 
 case $cmd in
 ask)
+    nowait=0 newtab=0
+    while :; do
+        case ${1:-} in
+            -n) nowait=1; shift ;;
+            -t) newtab=1; shift ;;
+            *) break ;;
+        esac
+    done
     valid_name "${1:-}"
     name=$1
     shift
@@ -271,25 +266,32 @@ ask)
     fi
     [ -n "$text" ] || die "empty task"
     case $text in '!'*) die "task must not start with '!'" ;; esac
-    text="You are a subagent. Don't run memo.
-$text"
+    me=$(my_name)
+    if [ -n "$me" ]; then
+        [ "$me" = "$name" ] && die "'$name' is you; do the task yourself"
+        n=$me
+        for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            [ -f "$D/$n.busy" ] && [ -s "$D/$n.from" ] || break
+            n=$(cat "$D/$n.from")
+            [ "$n" = "$name" ] && die "'$name' is waiting on you; end your turn with your result instead"
+        done
+    fi
     if [ "$(try alive "$name")" != 1 ]; then
         [ ${#cmdv[@]} -gt 0 ] || die "worker '$name' is not running; start it with: nvimctl ask $name <task> -- <harness command>, for example -- claude --model sonnet --permission-mode auto"
-        spawn_worker "$name" "${cmdv[@]}" >/dev/null
+        spawn_worker "$name" "$newtab" "${cmdv[@]}" >/dev/null
     fi
-    [ -f "$D/$name.done" ] && die "worker '$name' has an uncollected result; run: nvimctl wait $name"
-    [ -f "$D/$name.busy" ] && die "busy: worker '$name' has not run nvimctl done; wait, or see 'Input' in nvimctl --help"
+    [ -f "$D/$name.busy" ] && [ ! -f "$D/$name.done" ] && die "busy: worker '$name' is still working; run: nvimctl wait $name"
+    rm -f "$D/$name.done" "$D/$name.busy" "$D/$name.started" "$D/$name.from"
     rm -f "$D/$name.exit" "$D/$name.report"
-    : > "$D/$name.busy" || die "cannot write to $D"
-    fail() { rm -f "$D/$name.busy"; exit 1; }
+    date +%s > "$D/$name.busy" || die "cannot write to $D"
+    [ -n "$me" ] && printf '%s\n' "$me" > "$D/$name.from"
+    fail() { rm -f "$D/$name.busy" "$D/$name.from"; exit 1; }
     wait_ready "$name" || fail
     send_chunks "$name" "$text" || fail
-    step="
-If blocked, say so in the report. End the turn with: nvimctl done \"<one-line result>\" (or nvimctl done @FILE for a longer report)
-"
-    send_chunks "$name" "$step" || fail
     host_call send "$name" $'\r' >/dev/null || fail
-    echo sent
+    [ $nowait -eq 1 ] && { echo sent; exit 0; }
+    wait_for "$name" "$TIMEOUT"
+    exit $?
     ;;
 wait)
     valid_name "${1:-}"
@@ -297,25 +299,31 @@ wait)
     secs=${2:-$TIMEOUT}
     case $secs in "" | *[!0-9]*) die "bad seconds '$secs'" ;; esac
     wait_for "$name" "$secs"
+    exit $?
     ;;
 stop)
     valid_name "${1:-}"
     name=$1
     host_call stop "$name" >/dev/null || exit 1
-    rm -f "$D/$name.busy" "$D/$name.done" "$D/$name.exit" "$D/$name.report"
+    rm -f "$D/$name.busy" "$D/$name.done" "$D/$name.exit" "$D/$name.report" "$D/$name.started" "$D/$name.from"
     printf 'stopped\n'
+    ;;
+adopt)
+    valid_name "${1:-}"
+    host_call adopt "$pids" "$1"
     ;;
 list)
     names=$(host_call names | sort)
-    if [ -z "$names" ]; then echo "no workers"; exit 0; fi
+    if [ -z "$names" ]; then echo "no agents"; host_call tabs "$TAB_MAX"; exit 0; fi
     for n in $names; do
         if [ "$(try alive "$n")" != 1 ]; then state=dead
         elif [ -f "$D/$n.done" ]; then state=done
         elif [ -f "$D/$n.busy" ]; then state=busy
         else state=free; fi
         [ -f "$D/$n.report" ] && state="$state report"
-        printf '%-16s %s\n' "$n" "$state"
+        printf '%-16s tab %-3s %s\n' "$n" "$(try tabnr "$n")" "$state"
     done
+    host_call tabs "$TAB_MAX"
     ;;
 report)
     valid_name "${1:-}"
