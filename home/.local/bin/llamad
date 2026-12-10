@@ -1,30 +1,32 @@
 #!/usr/bin/env bash
+# llamad [start] [HOST] [PORT] | stop | log
 
-export GGML_VK_PREFER_HOST_MEMORY=1
+set -euo pipefail
 
-host=${1:-localhost}
-port=${2:-8012}
+dir=${XDG_STATE_HOME:-$HOME/.local/state}/llamad
+log=$dir/log pid=$dir/pid
+mkdir -p "$dir"
 
-if systemctl --user cat llamad &>/dev/null; then
-    if systemctl --user is-active --quiet llamad; then
-        echo "llamad already running"
-        exit 0
-    fi
-    systemctl --user reset-failed llamad 2>/dev/null || true
-    exec systemctl --user restart llamad
-fi
+case ${1:-start} in
+    stop) kill "$(cat "$pid")" && rm -f "$pid" && echo "llamad stopped"; exit ;;
+    log) exec tail -f "$log" ;;
+    start) shift || true ;;
+esac
 
-exec systemd-run \
-    --user \
-    --collect \
-    --unit=llamad \
-    -p MemoryMax=25G \
-    -p StandardOutput=journal \
-    -p StandardError=journal \
-    llama-server \
-    --host "$host" \
-    --port "$port" \
+# The server inherits fd 9, so the lock lives as long as the server does.
+exec 9>"$dir/lock"
+flock -n 9 || { echo "llamad already running (pid $(cat "$pid"))"; exit 0; }
+
+cap=()
+command -v systemd-run >/dev/null && cap=(systemd-run --user --scope --quiet -p MemoryMax=25G)
+
+GGML_VK_PREFER_HOST_MEMORY=1 nohup "${cap[@]}" llama-server \
+    --host "${1:-localhost}" \
+    --port "${2:-8012}" \
     --models-preset ~/.config/llama.cpp/presets.ini \
     --models-dir ~/models \
     --models-max 2 \
-    --threads 12
+    --threads 12 \
+    >>"$log" 2>&1 </dev/null &
+echo $! >"$pid"
+echo "llamad started (pid $!), log: $log"
