@@ -3,7 +3,6 @@
 set -u
 
 ROOT=${XDG_RUNTIME_DIR:-/tmp}/nvimctl
-TIMEOUT=${NVIMCTL_TIMEOUT:-540}
 MAX=${NVIMCTL_MAX:-6}
 TAB_MAX=${NVIMCTL_TAB_MAX:-3}
 LAYOUT=${NVIMCTL_LAYOUT:-split}
@@ -28,7 +27,7 @@ usage() {
 usage: COMMAND [ARGS]
 
   ask [-n] [-t] NAME @FILE|TEXT... [-- CMD...]   send a task and wait for the report
-  wait NAME [SECS]                               keep waiting after 'running'; any number of waiters see the same report
+  wait NAME                                      wait for the current task's report; any number of waiters see the same report
   adopt NAME                                     name your own terminal so other agents can ask you
   list | read NAME | report NAME | stop NAME
   input NAME TEXT...                             send raw keys (\r \e \xHH ...)
@@ -36,11 +35,10 @@ usage: COMMAND [ARGS]
 
   First ask starts the agent with CMD, e.g. -- claude --model sonnet --permission-mode auto
   It opens as a split in your tab, else in another agent tab with room; -t allows a new tab when all are full.
-  ask prints the report and exits 0. After SECS (NVIMCTL_TIMEOUT, default 540) it prints
-  'running' and the last screen lines, exit 2: run wait. SECS 0 waits until the turn ends.
+  ask waits until the agent's turn ends, prints the report and exits 0.
   Agent died: 'exit N', exit 1.
   -n sends only and hands the agent off; collect with wait, or never.
-  Cheapest wait: run NVIMCTL_TIMEOUT=0 nvimctl ask ... in the background; you get one result, no polling.
+  Cheapest wait: run nvimctl ask ... in the background; you get one result, no polling.
   Follow-ups: ask the same name; the agent keeps its context.
   Limits: NVIMCTL_TAB_MAX (3) agents per tab, NVIMCTL_MAX (6) in all. A tab counts every terminal
   running an agent CLI (NVIMCTL_AGENTS: claude codex opencode pi), yours included. list shows the counts.
@@ -130,8 +128,10 @@ if [ "$cmd" = done ] && [ "${1:-}" = --hook ]; then
     [ -n "${NVIMCTL_NAME:-}" ] || ls "$d"/*.busy >/dev/null 2>&1 || exit 0
     name=$(my_name)
     [ -n "$name" ] || exit 0
-    { [ -f "$d/$name.started" ] || [ -f "$d/$name.done" ]; } && [ ! -s "$d/$name.report" ] || exit 0
-    msg=$(jq -r '.last_assistant_message // ."last-assistant-message" // empty' 2>/dev/null)
+    { [ -f "$d/$name.busy" ] || [ -f "$d/$name.done" ]; } && [ ! -s "$d/$name.report" ] || exit 0
+    in=$(cat)
+    printf '%s' "$in" | jq -e 'has("transcript_path") and .transcript_path == null' >/dev/null 2>&1 && exit 0
+    msg=$(printf '%s' "$in" | jq -r '.last_assistant_message // ."last-assistant-message" // empty' 2>/dev/null)
     [ -n "$msg" ] && printf '%s\n' "$msg" > "$d/$name.report"
     : > "$d/$name.done"
     exit 0
@@ -199,9 +199,9 @@ send_chunks() {
 }
 
 wait_for() {
-    local name=$1 secs=$2 i code t0
+    local name=$1 code t0
     t0=$(cat "$D/$name.busy" 2>/dev/null); case $t0 in "" | *[!0-9]*) t0=$(date +%s) ;; esac
-    for ((i = 0; secs == 0 || i <= secs; i += 2)); do
+    while :; do
         if [ -f "$D/$name.done" ]; then
             for _ in 1 2 3 4 5 6; do [ -s "$D/$name.report" ] && break; sleep 0.5; done
             echo "[$name done after $(($(date +%s) - t0))s]"
@@ -222,11 +222,8 @@ wait_for() {
             screen "$name" 10
             return 1
         fi
-        [ "$secs" -eq 0 ] || [ $i -lt "$secs" ] && sleep 2
+        sleep 2
     done
-    echo "running: nvimctl wait $name"
-    screen "$name" 3
-    return 2
 }
 
 spawn_worker() {
@@ -288,17 +285,16 @@ ask)
     fail() { rm -f "$D/$name.busy" "$D/$name.from"; exit 1; }
     wait_ready "$name" || fail
     send_chunks "$name" "$text" || fail
+    sleep 0.5
     host_call send "$name" $'\r' >/dev/null || fail
     [ $nowait -eq 1 ] && { echo sent; exit 0; }
-    wait_for "$name" "$TIMEOUT"
+    wait_for "$name"
     exit $?
     ;;
 wait)
     valid_name "${1:-}"
     name=$1
-    secs=${2:-$TIMEOUT}
-    case $secs in "" | *[!0-9]*) die "bad seconds '$secs'" ;; esac
-    wait_for "$name" "$secs"
+    wait_for "$name"
     exit $?
     ;;
 stop)
