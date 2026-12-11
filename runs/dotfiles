@@ -6,7 +6,31 @@ mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}"
 mkdir -p "${XDG_DATA_HOME:-$HOME/.local/share}/fonts"
 
 cd "$DEV_ENV"
-stow -D -v --target="$HOME" home
-stow -v --no-folding --target="$HOME" home
+skills_source="$PWD/home/.agents/skills"
+skills_target="$HOME/.agents/skills"
+
+legacy_skills=()
+for skill in "$skills_source"/*/SKILL.md; do
+    name=${skill%/SKILL.md}
+    target="$skills_target/${name##*/}"
+    if [[ ! -L "$target" && -L "$target/SKILL.md" && "$target/SKILL.md" -ef "$skill" ]]; then
+        legacy_skills+=("$target")
+    fi
+done
+
+stow -D -v --no-folding --target="$HOME" home
+stow -v --no-folding --ignore='^\.agents/skills$' --target="$HOME" home
+
+# Remove empty directories left by the old per-file links so Stow can fold the skills.
+for target in "${legacy_skills[@]+"${legacy_skills[@]}"}"; do
+    while IFS= read -r -d '' directory; do
+        if [[ -d "$skills_source/${directory#"$skills_target/"}" ]]; then
+            rmdir "$directory" 2>/dev/null || true
+        fi
+    done < <(find "$target" -depth -type d -print0)
+done
+
+mkdir -p "$skills_target"
+stow -v --dir="${skills_source%/*}" --target="$skills_target" skills
 
 echo "Dotfiles setup complete!"
