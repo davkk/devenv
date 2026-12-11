@@ -160,7 +160,7 @@ end
 -- Agent CLIs that count toward a tab's limit when they run in any terminal,
 -- named by nvimctl or not.
 local agent_exes = {}
-for e in (os.getenv("NVIMCTL_AGENTS") or "claude codex opencode pi"):gmatch("%S+") do agent_exes[e] = true end
+for e in (os.getenv("NVIMCTL_AGENTS") or "claude opencode pi agent cursor-agent"):gmatch("%S+") do agent_exes[e] = true end
 
 -- Buffers whose terminal runs an agent: every named agent, plus unnamed
 -- terminals with an agent CLI in their process tree. One ps call.
@@ -180,15 +180,22 @@ local function agent_bufs()
         end
     end
     local function runs_agent(pid, depth)
-        if depth > 8 then return false end
-        if agent_exes[comm[pid] or ""] then return true end
+        if depth > 8 then return nil end
+        local c = comm[pid] or ""
+        if agent_exes[c] then return c end
         for _, k in ipairs(kids[pid] or {}) do
-            if runs_agent(k, depth + 1) then return true end
+            local hit = runs_agent(k, depth + 1)
+            if hit then return hit end
         end
-        return false
+        return nil
     end
     for _, tm in ipairs(terminals()) do
-        if (vim.b[tm.b].nvimctl_name and job_of(tm.b)) or runs_agent(tm.jp, 0) then set[tm.b] = true end
+        if vim.b[tm.b].nvimctl_name and job_of(tm.b) then
+            set[tm.b] = vim.b[tm.b].nvimctl or "?"
+        else
+            local hit = runs_agent(tm.jp, 0)
+            if hit then set[tm.b] = hit end
+        end
     end
     return set
 end
@@ -237,10 +244,9 @@ function M.whoami(a)
     return b and vim.b[b].nvimctl_name or ""
 end
 
--- adopt PIDS NAME: name the caller's own terminal so other agents can ask it.
 function M.adopt(a)
     local b = caller_buffer(a[1]) or error("cannot find the terminal this runs in", 0)
-    local name = a[2]
+    local name, cwd = a[2], a[3]
     local cur = vim.b[b].nvimctl_name
     if cur == name then return name end
     if cur then error(("this terminal is already '%s'"):format(cur), 0) end
@@ -254,6 +260,7 @@ function M.adopt(a)
     vim.b[b].nvimctl_name = name
     vim.b[b].nvimctl_adopted = true
     vim.b[b].nvimctl_tab = tab_of(b)
+    if cwd and cwd ~= "" then vim.b[b].nvimctl_cwd = cwd end
     watch(b, name)
     return name
 end
@@ -272,7 +279,6 @@ local function rightmost_window(tab)
     return best
 end
 
--- spawn CWD PIDS EXES NAME LAYOUT MAX TABMAX NEWTAB CMD...
 function M.spawn(a)
     local cwd, pids, exes, name = a[1], a[2], a[3], a[4]
     local layout, max, tabmax, newtab = a[5], tonumber(a[6]) or 6, tonumber(a[7]) or 3, a[8] == "1"
@@ -313,6 +319,7 @@ function M.spawn(a)
     vim.bo[buf].bufhidden = "hide"
     vim.b[buf].nvimctl = vim.fn.fnamemodify(argv[1], ":t")
     vim.b[buf].nvimctl_name = name
+    vim.b[buf].nvimctl_cwd = cwd
     vim.b[buf].nvimctl_parent = cbuf and vim.b[cbuf].nvimctl_name or nil
 
     local win
@@ -366,6 +373,12 @@ function M.spawn(a)
     return tostring(buf)
 end
 
+local function trimmed_lines(buf)
+    local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+    while #lines > 0 and lines[#lines]:match("^%s*$") do table.remove(lines) end
+    return lines
+end
+
 function M.send(a)
     local job = job_of(worker(a[1])) or error("worker '" .. a[1] .. "' is not running", 0)
     local text = a[2] or ""
@@ -375,10 +388,125 @@ function M.send(a)
     return ""
 end
 
+function M.send_task(a)
+    local name, mode, payload = a[1], a[2], a[3] or ""
+    local buf = worker(name)
+    local job = job_of(buf) or error("worker '" .. name .. "' is not running", 0)
+    local text = payload
+    if mode == "file" then
+        local f = io.open(payload, "rb") or error("cannot read task file: " .. payload, 0)
+        text = f:read("*a") or ""
+        f:close()
+    end
+    text = text:gsub("[\r\n]+$", "")
+    if text == "" then error("empty task", 0) end
+
+    local snap = trimmed_lines(buf)
+    if #snap > 200 then snap = vim.list_slice(snap, #snap - 199) end
+    vim.b[buf].nvimctl_snap = snap
+
+    text = "\27[200~" .. text .. "\27[201~"
+
+    local chunks = {}
+    for i = 1, #text, 256 do
+        chunks[#chunks + 1] = text:sub(i, i + 255)
+    end
+
+    local submitted = false
+    local timer = nil
+    local function stop_timer()
+        if timer then
+            timer:stop()
+            timer:close()
+            timer = nil
+        end
+    end
+    local function submit()
+        if submitted then return end
+        submitted = true
+        stop_timer()
+        local j = job_of(buf)
+        if j then pcall(vim.fn.chansend, j, "\r") end
+    end
+    local function schedule(ms)
+        stop_timer()
+        timer = uv.new_timer()
+        timer:start(ms, 0, vim.schedule_wrap(submit))
+    end
+
+    local function arm_submit()
+        if not vim.api.nvim_buf_is_valid(buf) then return end
+        vim.api.nvim_buf_attach(buf, false, {
+            on_lines = function()
+                if submitted then return true end
+                schedule(120)
+            end,
+        })
+        schedule(300)
+    end
+
+    if #chunks == 1 then arm_submit() end
+    if vim.fn.chansend(job, chunks[1]) <= 0 then
+        submitted = true
+        error("worker '" .. name .. "' is not accepting input", 0)
+    end
+    for i = 2, #chunks do
+        local chunk = chunks[i]
+        local is_last = (i == #chunks)
+        vim.defer_fn(function()
+            local j = job_of(buf)
+            if not j then submitted = true; return end
+            if is_last then arm_submit() end
+            pcall(vim.fn.chansend, j, chunk)
+        end, (i - 1) * 15)
+    end
+    return ""
+end
+
 function M.read(a)
-    local lines = vim.api.nvim_buf_get_lines(worker(a[1]), 0, -1, false)
-    while #lines > 0 and lines[#lines]:match("^%s*$") do table.remove(lines) end
+    local lines = trimmed_lines(worker(a[1]))
+    local arg = a[2]
+    if arg == "all" then return table.concat(lines, "\n") end
+    local limit = tonumber(arg) or 50
+    if limit > 0 and #lines > limit then
+        local slice = vim.list_slice(lines, #lines - limit + 1)
+        table.insert(slice, 1, ("(... showing last %d of %d lines; pass --all for full scrollback)"):format(limit, #lines))
+        return table.concat(slice, "\n")
+    end
     return table.concat(lines, "\n")
+end
+
+function M.diff(a)
+    local buf = worker(a[1])
+    local limit = tonumber(a[2]) or 50
+    local lines = trimmed_lines(buf)
+    local snap = vim.b[buf].nvimctl_snap
+    local start = 1
+    if type(snap) == "table" and #snap > 0 then
+        local anchor = snap[#snap]
+        for i = #lines, 1, -1 do
+            if lines[i] == anchor then
+                local matched = true
+                local check = math.min(3, #snap, i)
+                for k = 1, check - 1 do
+                    if lines[i - k] ~= snap[#snap - k] then matched = false; break end
+                end
+                if matched then start = i + 1; break end
+            end
+        end
+    end
+    local out = {}
+    for i = start, #lines do
+        if not lines[i]:match("^%s*$") then out[#out + 1] = lines[i] end
+    end
+    if #out == 0 then
+        for i = math.max(1, #lines - limit + 1), #lines do
+            if not lines[i]:match("^%s*$") then out[#out + 1] = lines[i] end
+        end
+    elseif #out > limit then
+        out = vim.list_slice(out, #out - limit + 1)
+    end
+    return table.concat(out, "\n")
 end
 
 function M.stop(a)
@@ -389,6 +517,13 @@ function M.stop(a)
 end
 
 function M.alive(a) return job_of(find(a[1])) and "1" or "0" end
+
+function M.status(a)
+    local b = find(a[1])
+    if not b then return "missing" end
+    if not job_of(b) then return "dead" end
+    return "alive " .. tostring(vim.b[b].nvimctl or "?")
+end
 
 function M.names()
     local out = {}
@@ -411,6 +546,60 @@ function M.tabs(a)
     local bufs, out = agent_bufs(), {}
     for _, t in ipairs(vim.api.nvim_list_tabpages()) do
         out[#out + 1] = ("tab %d: %d/%s agents"):format(vim.api.nvim_tabpage_get_number(t), tab_count(t, bufs), a[1] or "?")
+    end
+    return table.concat(out, "\n")
+end
+
+local function short_cwd(p)
+    if not p or p == "" then return "" end
+    local home = os.getenv("HOME")
+    if home and home ~= "" and p:sub(1, #home) == home then
+        return "~" .. p:sub(#home + 1)
+    end
+    return p
+end
+
+function M.list(a)
+    local tabmax, sdir = a[1] or "?", a[2] or state_dir()
+    local bufs = agent_bufs()
+    local named, unnamed = {}, {}
+    for _, b in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.api.nvim_buf_is_valid(b) then
+            local name = vim.b[b].nvimctl_name
+            if name then
+                named[#named + 1] = { b = b, name = name }
+            elseif bufs[b] then
+                unnamed[#unnamed + 1] = { b = b, exe = bufs[b] }
+            end
+        end
+    end
+    table.sort(named, function(x, y) return x.name < y.name end)
+    local out = {}
+    if #named == 0 then
+        out[#out + 1] = "no named agents"
+    else
+        for _, it in ipairs(named) do
+            local b, n = it.b, it.name
+            local state
+            if not job_of(b) then state = "dead"
+            elseif uv.fs_stat(sdir .. "/" .. n .. ".done") then state = "done"
+            elseif uv.fs_stat(sdir .. "/" .. n .. ".busy") then state = "busy"
+            else state = "free" end
+            if uv.fs_stat(sdir .. "/" .. n .. ".report") then state = state .. " report" end
+            local t = tab_of(b)
+            local tnr = t and tostring(vim.api.nvim_tabpage_get_number(t)) or "-"
+            local exe = tostring(vim.b[b].nvimctl or "?")
+            local cwd = short_cwd(vim.b[b].nvimctl_cwd)
+            out[#out + 1] = ("%-14s %-12s tab %-2s %-12s %s"):format(n, exe, tnr, state, cwd):gsub("%s+$", "")
+        end
+    end
+    for _, it in ipairs(unnamed) do
+        local t = tab_of(it.b)
+        local tnr = t and tostring(vim.api.nvim_tabpage_get_number(t)) or "-"
+        out[#out + 1] = ("%-14s %-12s tab %-2s unnamed (adopt NAME inside it)"):format("(unnamed)", tostring(it.exe), tnr)
+    end
+    for _, t in ipairs(vim.api.nvim_list_tabpages()) do
+        out[#out + 1] = ("tab %d: %d/%s agents"):format(vim.api.nvim_tabpage_get_number(t), tab_count(t, bufs), tabmax)
     end
     return table.concat(out, "\n")
 end
