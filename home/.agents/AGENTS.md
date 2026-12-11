@@ -23,5 +23,8 @@ origin repo name, or 'global' for things that apply everywhere. Search first: up
 or delete the old memory rather than adding a near-copy. When memories conflict, the
 newer one (ts) wins.
 
+An insert names the columns: `insert into memories (project, kind, text) ...`. Kind:
+pref, decision, fact, event.
+
 Subagents don't write to mem: they lack the context to judge what's already known.
 If `$NVIMCTL_NAME` is set, you are a subagent: don't write to mem.
