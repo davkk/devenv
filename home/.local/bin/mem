@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# mem - sqlite3 on the shared agent memory db, schema created on first use.
+set -eu
+
+DB=${MEM_DB:-$HOME/.mem/mem.db}
+
+if [ ! -f "$DB" ]; then
+    mkdir -p "$(dirname "$DB")"
+    sqlite3 "$DB" >/dev/null <<'SQL'
+PRAGMA journal_mode = WAL;
+CREATE TABLE memories (
+    id      INTEGER PRIMARY KEY,
+    ts      TEXT NOT NULL DEFAULT (datetime('now')),
+    project TEXT NOT NULL DEFAULT 'global',
+    kind    TEXT NOT NULL CHECK (kind IN ('pref', 'decision', 'fact', 'event')),
+    text    TEXT NOT NULL CHECK (length(text) BETWEEN 1 AND 500)
+);
+CREATE VIRTUAL TABLE memories_fts USING fts5(
+    text, project, content = 'memories', content_rowid = 'id',
+    tokenize = 'porter unicode61'
+);
+CREATE TRIGGER memories_ai AFTER INSERT ON memories BEGIN
+    INSERT INTO memories_fts (rowid, text, project) VALUES (new.id, new.text, new.project);
+END;
+CREATE TRIGGER memories_ad AFTER DELETE ON memories BEGIN
+    INSERT INTO memories_fts (memories_fts, rowid, text, project)
+    VALUES ('delete', old.id, old.text, old.project);
+END;
+CREATE TRIGGER memories_au AFTER UPDATE ON memories BEGIN
+    INSERT INTO memories_fts (memories_fts, rowid, text, project)
+    VALUES ('delete', old.id, old.text, old.project);
+    INSERT INTO memories_fts (rowid, text, project) VALUES (new.id, new.text, new.project);
+END;
+SQL
+fi
+
+exec sqlite3 -cmd '.timeout 5000' "$DB" "$@"

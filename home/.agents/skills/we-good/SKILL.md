@@ -11,7 +11,7 @@ Report only the differences that change a decision.
 
 ## Inputs
 
-- Your memory. Run `~/.optmem/memo wake`, then recall and zoom the entries that name this project.
+- Your memory. Search `mem` for this project and the task's key terms.
 - This conversation and earlier sessions. Use what the user said.
 - Notes in the project or in `~/notes`, when they exist.
 - The code, the working tree, and the diff.
