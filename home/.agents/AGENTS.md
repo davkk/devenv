@@ -24,4 +24,4 @@ or delete the old memory rather than adding a near-copy. When memories conflict,
 newer one (ts) wins.
 
 Subagents don't write to mem: they lack the context to judge what's already known.
-When you spawn one, write: `You are a subagent. Don't write to mem.`
+If `$NVIMCTL_NAME` is set, you are a subagent: don't write to mem.
