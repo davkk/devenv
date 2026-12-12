@@ -27,26 +27,28 @@ usage() {
     cat <<'EOF'
 usage: COMMAND [ARGS]
 
-  ask [-n] [-t] NAME @FILE|TEXT... [-- CMD...]        send a task and wait for the report
-  wait [--any] [NAME...]                              wait for report(s); --any returns the first to finish
-  adopt NAME                                          name your own terminal so other agents can ask you
+  spawn [-t] NAME -- CMD...                           start a worker (no task); waits until ready
+  send NAME @FILE|TEXT...                             send anytime; blocking reply when free+drained, else prints sent
+  wait [--any] [NAME...]                              drain accumulated report(s); --any = first to finish; free worker = wait for next turn-end
   list | report NAME | stop NAME
   read NAME [N|--all]                                 print last N screen lines (default 50)
-  input NAME TEXT...                                  send raw keys (\r \e \xHH ...)
-  done [@FILE|TEXT... | --hook]                       end the turn with a report (worker or stop hook)
+  input NAME TEXT...                                  special chars/simple keys only (\r \e \xHH ...); message text goes through send
+  done [@FILE|TEXT... | --hook]                       append to turn log, mark done (manual fallback; hook primary)
 
-  First ask starts the agent with CMD, e.g. -- claude --model sonnet --permission-mode auto
+  spawn NAME -- CMD... starts the agent and waits until it is ready, e.g. -- claude --model sonnet --permission-mode auto
   It opens as a split in your tab, else in another agent tab with room; -t allows a new tab when all are full.
-  ask waits until the agent's turn ends, prints the report and exits 0.
-  Agent died: 'exit N', exit 1.
-  -n sends only and hands the agent off; collect with wait, or never.
-  Cheapest wait: run nvimctl ask ... in the background; you get one result, no polling.
-  Follow-ups: ask the same name; the agent keeps its context.
+  send NAME ... delivers anytime. Free with nothing undrained: send waits for the reply, prints it, exits with its status.
+  Busy or undrained: send prints 'sent', exits 0 (it lands in the running turn where the harness steers, queues where it queues); collect later with wait NAME, repeat wait per batch.
+  Agent died: send/wait prints 'exit N', exit 1.
+  Cheapest parallel wait: run nvimctl send NAME ... in the background; you get one result, no polling.
+  wait also covers recovery (an interrupted send's uncollected report) and --any first-to-finish.
+  Turn-end is observed, not requested: OSC 7501/9;4 watcher where emitted, hooks where installed. Your final message is the report.
+  Follow-ups: send the same name again anytime; the agent keeps its context.
   Limits: NVIMCTL_TAB_MAX (3) agents per tab, NVIMCTL_MAX (6) in all. A tab counts every terminal
   running an agent CLI (NVIMCTL_AGENTS: claude opencode pi agent cursor-agent), yours included. list shows the counts.
-  You cannot ask yourself or an agent that is waiting on you.
-  If the user types into an agent during an ask, the ask ends with a takeover note.
-  Busy agent: input NAME '\e' ends its turn; wait NAME, then ask again.
+  You cannot send to yourself or to an agent that is waiting on you.
+  If the user types into an agent during a send, the send ends with a takeover note.
+  Busy agent: input NAME '\e' ends its turn; wait NAME collects it, then send again.
   Never send Ctrl-C ('\003'): it ends a Claude Code agent.
 EOF
 }
@@ -111,26 +113,16 @@ ancestry() {
     done
 }
 
-# Agent name of the caller: NVIMCTL_NAME for spawned agents, else the name
-# its terminal was adopted under, else empty.
 my_name() {
     if [ -n "${NVIMCTL_NAME:-}" ]; then printf '%s\n' "$NVIMCTL_NAME"; return 0; fi
-    [ -n "${NVIM:-}" ] || return 0
-    [ -n "$pids" ] || ancestry
-    local out
-    out=$(rpc_on "$NVIM" whoami "$pids" 2>/dev/null) || return 0
-    case $out in nvimctl:*) return 0 ;; esac
-    printf '%s\n' "$out"
 }
 
-# Harness hook: end the turn with the last assistant message. Silent no-op unless an ask waits on this agent.
 if [ "$cmd" = done ] && [ "${1:-}" = --hook ]; then
+    [ -n "${NVIMCTL_NAME:-}" ] || exit 0
     [ -n "${NVIM:-}" ] || exit 0
     d=$ROOT/$(basename "$NVIM")
-    [ -n "${NVIMCTL_NAME:-}" ] || ls "$d"/*.busy >/dev/null 2>&1 || exit 0
     name=$(my_name)
     [ -n "$name" ] || exit 0
-    { [ -f "$d/$name.busy" ] || [ -f "$d/$name.done" ]; } && [ ! -s "$d/$name.report" ] || exit 0
     in=$(cat)
     msg=$(printf '%s' "$in" | jq -r '.last_assistant_message // .text // empty' 2>/dev/null)
     if [ -z "$msg" ]; then
@@ -146,7 +138,16 @@ if [ "$cmd" = done ] && [ "${1:-}" = --hook ]; then
             ] | last // empty' "$tp" 2>/dev/null)
         fi
     fi
-    [ -n "$msg" ] && printf '%s\n' "$msg" > "$d/$name.report"
+    if [ -n "$msg" ]; then
+        existing=$(cat "$d/$name.report" 2>/dev/null)
+        case $existing in
+            *"$msg") ;;
+            *)
+                [ -n "$existing" ] && printf '\n' >> "$d/$name.report"
+                printf '%s\n' "$msg" >> "$d/$name.report"
+                ;;
+        esac
+    fi
     : > "$d/$name.done"
     exit 0
 fi
@@ -181,7 +182,7 @@ wait_ready() {
         esac
         sleep 0.5
     done
-    [ $ready -eq 1 ] || { echo "nvimctl: worker '$name' is not ready after 10s; stop it and ask again with -- CMD." >&2; return 1; }
+    [ $ready -eq 1 ] || { echo "nvimctl: worker '$name' is not ready after 10s; stop it and spawn it again with -- CMD." >&2; return 1; }
     for ((i = 0; i < 60; i++)); do
         s=$(try read "$name" 50)
         content=$(printf '%s' "$s" | tr -d '[:space:]')
@@ -196,7 +197,7 @@ wait_ready() {
         previous=$s
         sleep 0.3
     done
-    echo "nvimctl: worker '$name' screen never settled; stop it and ask again with -- CMD." >&2
+    echo "nvimctl: worker '$name' screen never settled; stop it and spawn it again with -- CMD." >&2
     return 1
 }
 
@@ -220,7 +221,6 @@ wait_for() {
             harness=''
             ;;
         alive\ *)
-            [ -f "$D/$name.busy" ] || [ -f "$D/$name.done" ] || die "worker '$name' is idle (no active ask)"
             harness=${st#alive }
             ;;
         *)
@@ -234,14 +234,14 @@ wait_for() {
         if [ -f "$D/$name.done" ]; then
             for _ in 1 2 3 4 5 6; do [ -s "$D/$name.report" ] && break; sleep 0.5; done
             echo "[$label done after $(($(date +%s) - t0))s]"
-            rm -f "$D/$name.busy" "$D/$name.started" "$D/$name.from"
             if [ -s "$D/$name.report" ]; then
                 print_report "$name"
             else
-                echo "(no hook report — screen diff since prompt:)"
+                echo "(no hook report: screen diff since prompt:)"
                 diff_out=$(try diff "$name" 50)
                 if [ -n "$diff_out" ]; then printf '%s\n' "$diff_out"; else screen "$name" 15; fi
             fi
+            rm -f "$D/$name.report" "$D/$name.done" "$D/$name.busy" "$D/$name.started" "$D/$name.from"
             return 0
         fi
         if [ -f "$D/$name.exit" ] || [ "$(try alive "$name")" != 1 ]; then
@@ -265,25 +265,37 @@ spawn_worker() {
 }
 
 case $cmd in
-ask)
-    nowait=0 newtab=0
-    while :; do
-        case ${1:-} in
-            -n) nowait=1; shift ;;
-            -t) newtab=1; shift ;;
-            *) break ;;
-        esac
-    done
+spawn)
+    newtab=0
+    [ "${1:-}" = -t ] && { newtab=1; shift; }
     valid_name "${1:-}"
     name=$1
     shift
-    args=() cmdv=()
-    while [ $# -gt 0 ]; do
-        if [ "$1" = -- ]; then shift; cmdv=("$@"); break; fi
-        args+=("$1")
-        shift
-    done
-    [ ${#args[@]} -gt 0 ] || die "usage: nvimctl ask [-n] [-t] NAME @FILE|TEXT... [-- CMD...]"
+    [ "${1:-}" = -- ] || die "usage: nvimctl spawn [-t] NAME -- CMD..."
+    shift
+    [ $# -gt 0 ] || die "usage: nvimctl spawn [-t] NAME -- CMD..."
+    cmdv=("$@")
+    ancestry
+    st=$(try status "$name")
+    case $st in
+        alive\ *)
+            running=${st#alive }
+            want=$(basename "${cmdv[0]}")
+            [ "$running" = "$want" ] || die "worker '$name' is already running '$running' (not '$want'); pick another name or stop '$name'"
+            echo "already running"
+            exit 0
+            ;;
+    esac
+    spawn_worker "$name" "$newtab" "${cmdv[@]}" >/dev/null
+    wait_ready "$name" || exit 1
+    echo spawned
+    ;;
+send)
+    valid_name "${1:-}"
+    name=$1
+    shift
+    args=("$@")
+    [ ${#args[@]} -gt 0 ] || die "usage: nvimctl send NAME @FILE|TEXT..."
     if [ ${#args[@]} -eq 1 ] && [ "${args[0]:0:1}" = @ ]; then
         f=${args[0]:1}
         [ -f "$f" ] && [ -r "$f" ] || die "task file not readable: $f"
@@ -311,33 +323,23 @@ ask)
             [ "$n" = "$name" ] && die "'$name' is waiting on you; end your turn with your result instead"
         done
     fi
-    spawned=0
     st=$(try status "$name")
     case $st in
-        alive\ *)
-            running=${st#alive }
-            if [ ${#cmdv[@]} -gt 0 ]; then
-                want=$(basename "${cmdv[0]}")
-                [ "$running" = "$want" ] || die "worker '$name' is already running '$running' (not '$want'); pick another name or stop '$name'"
-            fi
-            ;;
-        *)
-            [ ${#cmdv[@]} -gt 0 ] || die "worker '$name' is not running; start it with: nvimctl ask $name <task> -- <harness command>, for example -- claude --model sonnet --permission-mode auto"
-            spawn_worker "$name" "$newtab" "${cmdv[@]}" >/dev/null
-            spawned=1
-            ;;
+        alive\ *) ;;
+        *) die "worker '$name' is not running; start it with: nvimctl spawn $name -- <harness command>, for example -- claude --model sonnet --permission-mode auto" ;;
     esac
-    [ -f "$D/$name.busy" ] && [ ! -f "$D/$name.done" ] && die "busy: worker '$name' is still working; run: nvimctl wait $name"
-    rm -f "$D/$name.done" "$D/$name.busy" "$D/$name.started" "$D/$name.from"
-    rm -f "$D/$name.exit" "$D/$name.report"
+    was_busy=0 was_undrained=0
+    [ -f "$D/$name.busy" ] && was_busy=1
+    [ -f "$D/$name.done" ] && was_undrained=1
+    rm -f "$D/$name.exit"
     date +%s > "$D/$name.busy" || die "cannot write to $D"
-    [ -n "$me" ] && printf '%s\n' "$me" > "$D/$name.from"
+    if [ -n "$me" ]; then printf '%s\n' "$me" > "$D/$name.from"; else rm -f "$D/$name.from"; fi
     fail() { rm -f "$D/$name.busy" "$D/$name.from"; exit 1; }
-    if [ $spawned -eq 1 ]; then
-        wait_ready "$name" || fail
-    fi
     host_call send_task "$name" "$mode" "$payload" >/dev/null || fail
-    [ $nowait -eq 1 ] && { echo sent; exit 0; }
+    if [ $was_busy -eq 1 ] || [ $was_undrained -eq 1 ]; then
+        echo sent
+        exit 0
+    fi
     wait_for "$name"
     exit $?
     ;;
@@ -372,13 +374,15 @@ wait)
     ;;
 done)
     name=$(my_name)
-    [ -n "$name" ] || die "not a named agent (NVIMCTL_NAME unset and terminal not adopted)"
+    [ -n "$name" ] || die "not a named agent (NVIMCTL_NAME unset)"
     if [ $# -eq 1 ] && [ "${1:0:1}" = @ ]; then
         f=${1:1}
         [ -f "$f" ] && [ -r "$f" ] || die "report file not readable: $f"
-        cp "$f" "$D/$name.report" || die "cannot write report"
+        if [ -s "$D/$name.report" ]; then printf '\n' >> "$D/$name.report" || die "cannot write report"; fi
+        cat "$f" >> "$D/$name.report" || die "cannot write report"
     elif [ $# -gt 0 ]; then
-        printf '%s\n' "$*" > "$D/$name.report" || die "cannot write report"
+        if [ -s "$D/$name.report" ]; then printf '\n' >> "$D/$name.report" || die "cannot write report"; fi
+        printf '%s\n' "$*" >> "$D/$name.report" || die "cannot write report"
     fi
     : > "$D/$name.done"
     printf 'done\n'
@@ -390,19 +394,21 @@ stop)
     rm -f "$D/$name.busy" "$D/$name.done" "$D/$name.exit" "$D/$name.report" "$D/$name.started" "$D/$name.from"
     printf 'stopped\n'
     ;;
-adopt)
-    valid_name "${1:-}"
-    ancestry
-    host_call adopt "$pids" "$1" "$PWD"
-    ;;
 list)
     host_call list "$TAB_MAX" "$D"
     ;;
 report)
     valid_name "${1:-}"
     name=$1
-    [ -f "$D/$name.report" ] || die "no report for '$name'"
-    cat "$D/$name.report"
+    if [ -f "$D/$name.report" ]; then
+        cat "$D/$name.report"
+        rm -f "$D/$name.report" "$D/$name.done"
+    elif [ -f "$D/$name.done" ]; then
+        rm -f "$D/$name.done"
+        echo "(turn ended with no report)"
+    else
+        die "no report for '$name'"
+    fi
     ;;
 input)
     valid_name "${1:-}"
@@ -410,7 +416,11 @@ input)
     shift
     [ $# -gt 0 ] || die "usage: nvimctl input NAME TEXT..."
     text=$(printf '%b.' "$*")
-    host_call send "$name" "${text%.}" >/dev/null || exit 1
+    text=${text%.}
+    stripped=$(printf '%s' "$text" | sed 's/\x1b\[[0-9;]*[A-Za-z]//g; s/\x1b.//g')
+    printable=$(printf '%s' "$stripped" | tr -d '[:cntrl:][:space:]' | wc -c)
+    [ "$printable" -le 1 ] || die "input is only for special chars and simple keys; use nvimctl send $name @FILE|TEXT for message text"
+    host_call send "$name" "$text" >/dev/null || exit 1
     ;;
 read)
     valid_name "${1:-}"

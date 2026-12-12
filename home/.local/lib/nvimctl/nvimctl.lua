@@ -213,56 +213,37 @@ local function touch(name, ext)
     if f then f:close() end
 end
 
--- OSC 9;4 progress: 3 = busy, 0 = idle. Idle after busy ends the asked turn.
--- Entering the terminal during an ask hands it to the user: the asker gets a
--- takeover note instead of the user's conversation.
+-- OSC 7501 state (working/done/error/idle) and OSC 9;4 progress (3 = busy, 0 = idle) end the turn.
 local function watch(buf, name)
     local group = vim.api.nvim_create_augroup("nvimctl_" .. buf, { clear = true })
     vim.api.nvim_create_autocmd("TermRequest", { group = group, buffer = buf, callback = function(ev)
-        local p = (type(ev.data) == "table" and ev.data.sequence or ""):match("^\27%]9;4;(%d)")
-        if p == "0" and uv.fs_stat(marker(name, "started")) then
+        local seq = type(ev.data) == "table" and ev.data.sequence or ""
+        local s = seq:match("^\27%]7501;state=(%w+)")
+        local p = seq:match("^\27%]9;4;(%d)")
+        if s == "working" then
+            touch(name, "started")
+        elseif (s == "done" or s == "error" or s == "idle") and uv.fs_stat(marker(name, "started")) then
             os.remove(marker(name, "started"))
             touch(name, "done")
-        elseif p and p ~= "0" and uv.fs_stat(marker(name, "busy")) then
+        elseif p == "0" and uv.fs_stat(marker(name, "started")) then
+            os.remove(marker(name, "started"))
+            touch(name, "done")
+        elseif p and p ~= "0" then
             touch(name, "started")
         end
     end })
     vim.api.nvim_create_autocmd("TermEnter", { group = group, buffer = buf, callback = function()
-        if not uv.fs_stat(marker(name, "busy")) or uv.fs_stat(marker(name, "done")) then return end
-        local f = io.open(marker(name, "report"), "w")
+        if not uv.fs_stat(marker(name, "started")) and not uv.fs_stat(marker(name, "busy")) then return end
+        local st = uv.fs_stat(marker(name, "report"))
+        local f = io.open(marker(name, "report"), "a")
         if f then
-            f:write(("(the user took over '%s'; this ask has no report. nvimctl read %s)\n"):format(name, name))
+            if st and st.size > 0 then f:write("\n") end
+            f:write(("(the user took over '%s'; this send has no report. nvimctl read %s)\n"):format(name, name))
             f:close()
         end
         os.remove(marker(name, "started"))
         touch(name, "done")
     end })
-end
-
-function M.whoami(a)
-    local b = caller_buffer(a[1])
-    return b and vim.b[b].nvimctl_name or ""
-end
-
-function M.adopt(a)
-    local b = caller_buffer(a[1]) or error("cannot find the terminal this runs in", 0)
-    local name, cwd = a[2], a[3]
-    local cur = vim.b[b].nvimctl_name
-    if cur == name then return name end
-    if cur then error(("this terminal is already '%s'"):format(cur), 0) end
-    local other = find(name)
-    if other and job_of(other) then error("agent '" .. name .. "' is already running", 0) end
-    if other then pcall(vim.api.nvim_buf_delete, other, { force = true }) end
-    for _, ext in ipairs({ "busy", "done", "exit", "from", "report", "started" }) do os.remove(marker(name, ext)) end
-    local job = job_of(b)
-    local ok, jp = pcall(vim.fn.jobpid, job)
-    vim.b[b].nvimctl = ok and exe_of(jp) or "?"
-    vim.b[b].nvimctl_name = name
-    vim.b[b].nvimctl_adopted = true
-    vim.b[b].nvimctl_tab = tab_of(b)
-    if cwd and cwd ~= "" then vim.b[b].nvimctl_cwd = cwd end
-    watch(b, name)
-    return name
 end
 
 -- Rightmost window in a tab, matching the old `botright vnew` placement
@@ -345,7 +326,7 @@ function M.spawn(a)
     vim.b[buf].nvimctl_tab = tab
     watch(buf, name)
 
-    local env = { NVIMCTL_NAME = name }
+    local env = { NVIMCTL_NAME = name, MEM_READONLY = "1" }
     if vim.v.servername ~= "" then env.NVIM = vim.v.servername end
     local opts = {
         term = true,
@@ -511,7 +492,6 @@ end
 
 function M.stop(a)
     local b = worker(a[1])
-    if vim.b[b].nvimctl_adopted then error(("'%s' is a session you adopted; close it yourself"):format(a[1]), 0) end
     pcall(vim.api.nvim_buf_delete, b, { force = true })
     return "stopped"
 end
@@ -583,7 +563,7 @@ function M.list(a)
             local state
             if not job_of(b) then state = "dead"
             elseif uv.fs_stat(sdir .. "/" .. n .. ".done") then state = "done"
-            elseif uv.fs_stat(sdir .. "/" .. n .. ".busy") then state = "busy"
+            elseif uv.fs_stat(sdir .. "/" .. n .. ".busy") or uv.fs_stat(sdir .. "/" .. n .. ".started") then state = "busy"
             else state = "free" end
             if uv.fs_stat(sdir .. "/" .. n .. ".report") then state = state .. " report" end
             local t = tab_of(b)
@@ -596,7 +576,7 @@ function M.list(a)
     for _, it in ipairs(unnamed) do
         local t = tab_of(it.b)
         local tnr = t and tostring(vim.api.nvim_tabpage_get_number(t)) or "-"
-        out[#out + 1] = ("%-14s %-12s tab %-2s unnamed (adopt NAME inside it)"):format("(unnamed)", tostring(it.exe), tnr)
+        out[#out + 1] = ("%-14s %-12s tab %-2s unnamed"):format("(unnamed)", tostring(it.exe), tnr)
     end
     for _, t in ipairs(vim.api.nvim_list_tabpages()) do
         out[#out + 1] = ("tab %d: %d/%s agents"):format(vim.api.nvim_tabpage_get_number(t), tab_count(t, bufs), tabmax)

@@ -4,6 +4,10 @@ set -eu
 
 DB=${MEM_DB:-$HOME/.mem/mem.db}
 
+if [ "${MEM_READONLY:-0}" = 1 ]; then
+    exec sqlite3 -readonly -cmd '.timeout 5000' "$DB" "$@"
+fi
+
 if [ ! -f "$DB" ]; then
     mkdir -p "$(dirname "$DB")"
     sqlite3 "$DB" >/dev/null <<'SQL'
