@@ -26,5 +26,6 @@ newer one (ts) wins.
 An insert names the columns: `insert into memories (project, kind, text) ...`. Kind:
 pref, decision, fact, event.
 
-Subagents don't write to mem: they lack the context to judge what's already known.
-If `$NVIMCTL_NAME` is set, you are a subagent: don't write to mem.
+Workers may read mem; they never write. Have them put `mem-candidate: ...` lines in
+their report; the orchestrator verifies and inserts. If `$NVIMCTL_NAME` is set, you
+are a worker: read only (`MEM_READONLY=1` enforces it).
