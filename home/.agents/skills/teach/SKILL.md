@@ -1,6 +1,6 @@
 ---
 name: teach
-description: Use for "teach me this", "help me really understand X", "explain this change or subsystem to me". Explain a body of work in simple terms so a person actually understands it. Covers what it is, how it works, and why it is built that way.
+description: Use for "teach me this", "help me really understand X", "explain this change or subsystem to me". Explain a body of work in simple terms so a person actually understands it. Covers what it is, how it works, and why it is built that way. Not for quizzing or mastery drills; use the socratic-tutor skill for those.
 ---
 
 # Teach
