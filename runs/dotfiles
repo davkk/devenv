@@ -33,4 +33,14 @@ done
 mkdir -p "$skills_target"
 stow -v --dir="${skills_source%/*}" --target="$skills_target" skills
 
+# Claude/Codex don't both read the shared locations, so copy (not link) the
+# canonical ~/.agents content into their dirs. Copies go stale until this
+# script re-runs; the skills copy replaces the target dir wholesale.
+mkdir -p "$HOME/.claude" "$HOME/.codex"
+rm -f "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md"
+cp "$HOME/.agents/AGENTS.md" "$HOME/.claude/CLAUDE.md"
+cp "$HOME/.agents/AGENTS.md" "$HOME/.codex/AGENTS.md"
+rm -rf "$HOME/.claude/skills"
+cp -RL "$HOME/.agents/skills" "$HOME/.claude/skills"
+
 echo "Dotfiles setup complete!"
