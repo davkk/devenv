@@ -17,7 +17,6 @@ case "$OS" in
         ;;
 esac
 
-# Nightly is a rolling release: NVIM_UPDATE=1 reinstalls it.
 if ! command -v nvim &>/dev/null || [[ "${NVIM_UPDATE:-0}" == "1" ]]; then
     cd "${TMPDIR}"
     curl -fsSL -O "https://github.com/neovim/neovim/releases/download/nightly/${asset}"
