@@ -10,21 +10,18 @@ Prefer delegation of tasks through my `nvim-subagent` skill over builtin feature
 
 ## Memory
 
-`mem` is `sqlite3` on a shared memory db: `mem "<SQL>"`, `mem .schema` for the tables. It persists across
-sessions, models and harnesses, so it holds what you'd otherwise lose: user
-preferences, decisions and why, facts about their setup, events with lasting effect.
+`mem` is `sqlite3` on a shared memory db (`~/.mem/mem.db`); `mem help` has the queries. It persists across sessions, models and harnesses, so it holds what you'd otherwise lose: user preferences, decisions and why, facts about their setup, events with lasting effect. It is not a log: no task status, no scratch notes, no secrets.
 
-At the start of a task, search it (FTS5) for the project and the request's key terms,
-ORing synonyms since matching is by word, not meaning; past decisions and preferences
-often apply. Search again when new names come up.
+`mem .schema memories` lists the columns; do not guess them.
 
-Save a memory when you learn something a future session would need. Write one line
-with the words a later search would use (ids, tool names). Set project to the git
-origin repo name, or 'global' for things that apply everywhere. Search first: update
-or delete the old memory rather than adding a near-copy. When memories conflict, the
-newer one (ts) wins.
+At the start of a task, search the project and the request's key terms, ORing synonyms since matching is by word, not meaning. Search again when new names come up. An empty result is not an error.
 
-An insert names the columns: `insert into memories (project, kind, text) ...`. Kind:
-pref, decision, fact, event.
+Find: `mem "select * from memories_fts where memories_fts match '...' order by rank limit 10"`. No join is needed.
+
+Save: `mem "insert into memories (project, kind, text) values (...) returning id"` prints the new id; `select changes()` confirms an update. Kind: pref, decision, fact, event.
+
+Set project to the git origin repo name, or 'global' for things that apply everywhere. When memories conflict, the newer one (ts) wins.
+
+Do not suppress `mem` stderr: if a query fails, read the error and fix the query.
 
 Workers read mem; they never write.

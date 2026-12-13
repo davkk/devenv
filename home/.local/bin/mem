@@ -4,34 +4,77 @@ set -eu
 
 DB=${MEM_DB:-$HOME/.mem/mem.db}
 
+usage() {
+    cat <<'EOF'
+mem - sqlite3 on the shared agent memory db (~/.mem/mem.db, override MEM_DB).
+tables: memories(id, ts, project, kind, text); memories_fts mirrors all five.
+kinds: pref, decision, fact, event. Write one line, using the words a later search
+would use. Double every single quote in the text.
+
+search (FTS5: AND OR NOT NEAR "phrase" prefix*):
+  mem "select id, ts, project, kind, text from memories_fts
+       where memories_fts match 'term OR term' order by rank limit 10"
+recent:
+  mem "select id, ts, project, kind, text from memories order by ts desc limit 10"
+save (prints the new id):
+  mem "insert into memories (project, kind, text) values ('project','decision','...') returning id"
+update (prints rows changed):
+  mem "update memories set text='...' where id=123; select changes()"
+columns: mem .schema memories
+sql file: mem < file.sql
+An empty result is not an error. Do not suppress stderr.
+EOF
+}
+
 if [ ! -f "$DB" ]; then
     mkdir -p "$(dirname "$DB")"
-    sqlite3 "$DB" >/dev/null <<'SQL'
+    sqlite3 -bail "$DB" >/dev/null <<'SQL'
 PRAGMA journal_mode = WAL;
 CREATE TABLE memories (
-    id      INTEGER PRIMARY KEY,
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
     ts      TEXT NOT NULL DEFAULT (datetime('now')),
     project TEXT NOT NULL DEFAULT 'global',
     kind    TEXT NOT NULL CHECK (kind IN ('pref', 'decision', 'fact', 'event')),
-    text    TEXT NOT NULL CHECK (length(text) BETWEEN 1 AND 500)
+    text    TEXT NOT NULL CHECK (length(text) BETWEEN 1 AND 1000)
 );
 CREATE VIRTUAL TABLE memories_fts USING fts5(
-    text, project, content = 'memories', content_rowid = 'id',
+    id UNINDEXED, text, project, kind UNINDEXED, ts UNINDEXED,
+    content = 'memories', content_rowid = 'id',
     tokenize = 'porter unicode61'
 );
 CREATE TRIGGER memories_ai AFTER INSERT ON memories BEGIN
-    INSERT INTO memories_fts (rowid, text, project) VALUES (new.id, new.text, new.project);
+    INSERT INTO memories_fts (rowid, id, text, project, kind, ts)
+    VALUES (new.id, new.id, new.text, new.project, new.kind, new.ts);
 END;
 CREATE TRIGGER memories_ad AFTER DELETE ON memories BEGIN
-    INSERT INTO memories_fts (memories_fts, rowid, text, project)
-    VALUES ('delete', old.id, old.text, old.project);
+    INSERT INTO memories_fts (memories_fts, rowid, id, text, project, kind, ts)
+    VALUES ('delete', old.id, old.id, old.text, old.project, old.kind, old.ts);
 END;
 CREATE TRIGGER memories_au AFTER UPDATE ON memories BEGIN
-    INSERT INTO memories_fts (memories_fts, rowid, text, project)
-    VALUES ('delete', old.id, old.text, old.project);
-    INSERT INTO memories_fts (rowid, text, project) VALUES (new.id, new.text, new.project);
+    INSERT INTO memories_fts (memories_fts, rowid, id, text, project, kind, ts)
+    VALUES ('delete', old.id, old.id, old.text, old.project, old.kind, old.ts);
+    INSERT INTO memories_fts (rowid, id, text, project, kind, ts)
+    VALUES (new.id, new.id, new.text, new.project, new.kind, new.ts);
 END;
 SQL
 fi
+
+if [ $# -eq 0 ]; then
+    if [ -t 0 ]; then
+        usage
+        exit 0
+    fi
+    stdin_sql=$(cat)
+    if [ -z "$stdin_sql" ]; then
+        usage
+        exit 0
+    fi
+    exec sqlite3 -cmd '.timeout 5000' "$DB" <<<"$stdin_sql"
+fi
+
+case "$1" in
+    help|-h|--help) usage; exit 0 ;;
+    .*) exec sqlite3 -cmd '.timeout 5000' "$DB" "$*" ;;
+esac
 
 exec sqlite3 -cmd '.timeout 5000' "$DB" "$@"
