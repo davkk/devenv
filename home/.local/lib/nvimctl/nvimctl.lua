@@ -193,18 +193,18 @@ end
 
 function M.spawn(a)
     local cwd, pids, exes, name = a[1], a[2], a[3], a[4]
-    local layout, max, newtab = a[5], tonumber(a[6]) or 6, a[7] == "1"
-    local argv = vim.list_slice(a, 8)
+    local max = tonumber(a[5]) or 6
+    local argv = vim.list_slice(a, 6)
     if #argv == 0 then error("spawn needs a command", 0) end
 
     local old = find(name)
-    if old then
-        if job_of(old) then error("agent '" .. name .. "' is already running", 0) end
-        pcall(vim.api.nvim_buf_delete, old, { force = true })
-    end
+    if old and job_of(old) then error("agent '" .. name .. "' is already running", 0) end
     if live_count() >= max then
         error(("%d agents already running (NVIMCTL_MAX=%d); reuse one or stop one"):format(live_count(), max), 0)
     end
+
+    local reuse_win
+    if old then reuse_win = vim.fn.win_findbuf(old)[1] end
 
     local cbuf = caller_buffer(pids)
     local anchor = caller_window(pids, exes)
@@ -218,24 +218,17 @@ function M.spawn(a)
     vim.b[buf].nvimctl_cwd = cwd
 
     local win
-    if newtab then
-        local cur = vim.api.nvim_get_current_tabpage()
-        local after = vim.api.nvim_tabpage_get_number(tab)
-        local ok = pcall(vim.cmd, after .. "tabnew")
-        if not ok then
-            pcall(vim.api.nvim_buf_delete, buf, { force = true })
-            error("cannot open a new tab", 0)
-        end
-        tab, win = vim.api.nvim_get_current_tabpage(), vim.api.nvim_get_current_win()
-        local scratch = vim.api.nvim_win_get_buf(win)
-        vim.api.nvim_win_set_buf(win, buf)
-        pcall(vim.api.nvim_buf_delete, scratch, { force = true })
-        pcall(vim.api.nvim_set_current_tabpage, cur)
-    elseif layout ~= "hidden" then
+    if reuse_win and vim.api.nvim_win_is_valid(reuse_win) then
+        vim.api.nvim_win_set_buf(reuse_win, buf)
+        win = reuse_win
+        tab = vim.api.nvim_win_get_tabpage(reuse_win)
+        pcall(vim.api.nvim_buf_delete, old, { force = true })
+    else
         local target = rightmost_window(tab)
         if target == 0 then target = anchor end
-        local ok, w = pcall(vim.api.nvim_open_win, buf, false, { split = "right", win = target })
-        if ok then win = w end
+        local ok
+        ok, win = pcall(vim.api.nvim_open_win, buf, false, { split = "right", win = target })
+        if not ok then win = nil end
     end
     vim.b[buf].nvimctl_tab = tab
     watch(buf, name)
@@ -382,7 +375,12 @@ function M.read(a)
 end
 
 function M.stop(a)
-    pcall(vim.api.nvim_buf_delete, worker(a[1]), { force = true })
+    local buf = worker(a[1])
+    local job = job_of(buf)
+    if job then
+        pcall(vim.fn.jobstop, job)
+        pcall(vim.fn.jobwait, { job }, 1000)
+    end
     return "stopped"
 end
 
