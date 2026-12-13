@@ -5,7 +5,7 @@ description: "Use when this session runs in an nvim terminal and should hand wor
 
 An agent is a named terminal in a Neovim instance.
 
-`nvimctl --help` is the command reference; `nvimctl list` shows the live state.
+`nvimctl --help` is the command reference; `nvimctl list` shows the live state. `wait` only blocks until turn-end and prints nothing; retrieve output with `nvimctl read NAME [N|--all]`.
 
 Harness commands and flags:
 

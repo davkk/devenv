@@ -1,37 +1,5 @@
--- Worker terminals inside the host nvim. The bash CLI loads this file.
 local M = {}
 local uv = vim.uv or vim.loop
-
-local function global_root()
-    local r = (os.getenv("XDG_RUNTIME_DIR") or "/tmp") .. "/nvimctl"
-    vim.fn.mkdir(r, "p")
-    return r
-end
-
-local function state_dir()
-    local d = global_root() .. "/" .. vim.fn.fnamemodify(vim.v.servername, ":t")
-    vim.fn.mkdir(d, "p")
-    return d
-end
-
-local function sock_path(name) return global_root() .. "/" .. name .. ".sock" end
-
-local function write_sock(name)
-    if not vim.v.servername or vim.v.servername == "" then return end
-    local f = io.open(sock_path(name), "w")
-    if f then f:write(vim.v.servername .. "\n"); f:close() end
-end
-
-local function remove_sock(name)
-    local p = sock_path(name)
-    local f = io.open(p, "r")
-    if not f then return end
-    local c = f:read("*l")
-    f:close()
-    if c and vim.trim(c) == vim.v.servername then os.remove(p) end
-end
-
-local function marker(name, ext) return state_dir() .. "/" .. name .. "." .. ext end
 
 local function find(name)
     if not name or name == "" then return nil end
@@ -80,7 +48,6 @@ local function exe_of(pid)
     return vim.fn.fnamemodify(out, ":t")
 end
 
--- Buffer of the terminal the caller runs in, shown or not.
 local function caller_buffer(pids)
     local set = pid_set(pids)
     for _, tm in ipairs(terminals()) do
@@ -88,8 +55,6 @@ local function caller_buffer(pids)
     end
 end
 
--- Window of the caller's terminal: a shown terminal whose job pid is in the
--- caller's ancestry, else one whose ps command name matches the caller's exes.
 local function caller_window(pids, exes)
     local terms = terminals()
     local function winof(b)
@@ -126,23 +91,60 @@ local function live_count()
     return n
 end
 
--- Tab of an agent: where it is shown, else where it was started.
 local function tab_of(b)
     for _, w in ipairs(vim.fn.win_findbuf(b)) do return vim.api.nvim_win_get_tabpage(w) end
     local t = vim.b[b].nvimctl_tab
     if t and vim.api.nvim_tabpage_is_valid(t) then return t end
 end
 
-local function touch(name, ext)
-    local f = io.open(marker(name, ext), "w")
-    if f then f:close() end
+local function ensure_winbar_hl()
+    if vim.g._nvimctl_winbar_hl_v6 then return end
+    vim.g._nvimctl_winbar_hl_v6 = true
+    local text_fg
+    local ok, hl = pcall(vim.api.nvim_get_hl, 0, { name = "WinBar", link = false })
+    if ok and type(hl) == "table" then text_fg = hl.fg end
+    pcall(vim.api.nvim_set_hl, 0, "NvimctlWinBarFree", { fg = text_fg, bold = false })
+    pcall(vim.api.nvim_set_hl, 0, "NvimctlWinBarWorking", { fg = 0x8a8a8a, bold = false })
+    pcall(vim.api.nvim_set_hl, 0, "NvimctlWinBarDone", { fg = 0x3fb950, bold = false })
+    pcall(vim.api.nvim_set_hl, 0, "NvimctlWinBarDead", { fg = 0xf85149, bold = false })
 end
 
-local function finish_turn(name)
-    os.remove(marker(name, "started"))
-    if uv.fs_stat(marker(name, "done")) and uv.fs_stat(marker(name, "seen")) then return end
-    os.remove(marker(name, "seen"))
-    touch(name, "done")
+local function winbar_dot(buf)
+    local ex = vim.b[buf].nvimctl_exit
+    if ex ~= nil then return ex == 0 and "Free" or "Dead" end
+    if vim.b[buf].nvimctl_started then return "Working" end
+    if vim.b[buf].nvimctl_done then return "Done" end
+    if vim.b[buf].nvimctl_busy_since then return "Working" end
+    return "Free"
+end
+
+local function winbar_label(buf)
+    local name = vim.b[buf].nvimctl_name
+    if not name then return nil end
+    return "%#NvimctlWinBar" .. winbar_dot(buf) .. "#• " .. name
+end
+
+local function refresh_winbar(buf)
+    local label = winbar_label(buf)
+    if not label then return end
+    ensure_winbar_hl()
+    for _, w in ipairs(vim.fn.win_findbuf(buf)) do
+        pcall(function() vim.wo[w].winbar = label end)
+    end
+end
+
+local function finish_turn(buf)
+    vim.b[buf].nvimctl_started = false
+    vim.b[buf].nvimctl_done = true
+    refresh_winbar(buf)
+end
+
+local function mark_started(buf)
+    if not vim.b[buf].nvimctl_started then
+        vim.b[buf].nvimctl_started = true
+        if not vim.b[buf].nvimctl_busy_since then vim.b[buf].nvimctl_busy_since = os.time() end
+        refresh_winbar(buf)
+    end
 end
 
 -- OSC 7501 state (working/done/error/idle) and OSC 9;4 progress (3 = busy, 0 = idle) end the turn.
@@ -153,23 +155,30 @@ local function watch(buf, name)
         local s = seq:match("^\27%]7501;state=(%w+)")
         local p = seq:match("^\27%]9;4;(%d)")
         if s == "working" then
-            touch(name, "started")
-        elseif (s == "done" or s == "error" or s == "idle") and uv.fs_stat(marker(name, "started")) then
-            finish_turn(name)
-        elseif p == "0" and uv.fs_stat(marker(name, "started")) then
-            finish_turn(name)
+            mark_started(buf)
+        elseif (s == "done" or s == "error" or s == "idle") and vim.b[buf].nvimctl_started then
+            finish_turn(buf)
+        elseif p == "0" and vim.b[buf].nvimctl_started then
+            finish_turn(buf)
         elseif p and p ~= "0" then
-            touch(name, "started")
+            mark_started(buf)
         end
     end })
-    vim.api.nvim_create_autocmd("TermEnter", { group = group, buffer = buf, callback = function()
-        if not uv.fs_stat(marker(name, "started")) and not uv.fs_stat(marker(name, "busy")) then return end
-        finish_turn(name)
+    vim.api.nvim_create_autocmd("BufWinEnter", { group = group, buffer = buf, callback = function(ev)
+        refresh_winbar(ev.buf)
+    end })
+    vim.api.nvim_create_autocmd("WinClosed", { group = group, buffer = buf, callback = function()
+        vim.schedule(function()
+            if vim.api.nvim_buf_is_valid(buf) and #vim.fn.win_findbuf(buf) == 0 then
+                pcall(vim.api.nvim_buf_delete, buf, { force = true })
+            end
+        end)
+    end })
+    vim.api.nvim_create_autocmd("BufDelete", { group = group, buffer = buf, callback = function()
+        pcall(vim.api.nvim_del_augroup_by_name, "nvimctl_" .. buf)
     end })
 end
 
--- Rightmost window in a tab, matching the old `botright vnew` placement
--- without entering the new window.
 local function rightmost_window(tab)
     local best, bestcol = 0, -1
     for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
@@ -201,7 +210,6 @@ function M.spawn(a)
     local anchor = caller_window(pids, exes)
     if anchor <= 0 or not vim.api.nvim_win_is_valid(anchor) then anchor = vim.api.nvim_get_current_win() end
     local tab = vim.api.nvim_win_get_tabpage(anchor)
-    for _, ext in ipairs({ "busy", "done", "exit", "from", "started", "seen" }) do os.remove(marker(name, ext)) end
 
     local buf = vim.api.nvim_create_buf(false, true)
     vim.bo[buf].bufhidden = "hide"
@@ -231,6 +239,7 @@ function M.spawn(a)
     end
     vim.b[buf].nvimctl_tab = tab
     watch(buf, name)
+    refresh_winbar(buf)
 
     local env = { NVIMCTL_NAME = name }
     if vim.v.servername ~= "" then env.NVIM = vim.v.servername end
@@ -240,10 +249,8 @@ function M.spawn(a)
         env = env,
         on_exit = function(_, code)
             if find(name) ~= buf then return end
-            local f = io.open(marker(name, "exit"), "w")
-            if f then f:write(tostring(code)); f:close() end
-            os.remove(marker(name, "busy"))
-            remove_sock(name)
+            vim.b[buf].nvimctl_exit = code
+            refresh_winbar(buf)
         end,
     }
     local function start() return vim.fn.jobstart(argv, opts) end
@@ -257,8 +264,8 @@ function M.spawn(a)
         pcall(vim.api.nvim_buf_delete, buf, { force = true })
         error("cannot start: " .. table.concat(argv, " "), 0)
     end
-    write_sock(name)
     if win then pcall(vim.api.nvim_win_set_cursor, win, { vim.api.nvim_buf_line_count(buf), 0 }) end
+    refresh_winbar(buf)
     return tostring(buf)
 end
 
@@ -278,7 +285,7 @@ function M.send(a)
 end
 
 function M.send_task(a)
-    local name, mode, payload, steer = a[1], a[2], a[3] or "", a[4] == "1"
+    local name, mode, payload = a[1], a[2], a[3] or ""
     local buf = worker(name)
     local job = job_of(buf) or error("worker '" .. name .. "' is not running", 0)
     local text = payload
@@ -290,13 +297,13 @@ function M.send_task(a)
     text = text:gsub("[\r\n]+$", "")
     if text == "" then error("empty task", 0) end
 
+    local steer = vim.b[buf].nvimctl_started or (vim.b[buf].nvimctl_busy_since and not vim.b[buf].nvimctl_done)
     if not steer then
-        os.remove(marker(name, "done"))
-        os.remove(marker(name, "seen"))
-        local snap = trimmed_lines(buf)
-        if #snap > 200 then snap = vim.list_slice(snap, #snap - 199) end
-        vim.b[buf].nvimctl_snap = snap
+        vim.b[buf].nvimctl_done = false
+        vim.b[buf].nvimctl_exit = nil
+        vim.b[buf].nvimctl_busy_since = os.time()
     end
+    refresh_winbar(buf)
 
     text = "\27[200~" .. text .. "\27[201~"
 
@@ -374,42 +381,7 @@ function M.read(a)
     return table.concat(lines, "\n")
 end
 
-function M.diff(a)
-    local buf = worker(a[1])
-    local limit = tonumber(a[2]) or 50
-    local lines = trimmed_lines(buf)
-    local snap = vim.b[buf].nvimctl_snap
-    local start = 1
-    if type(snap) == "table" and #snap > 0 then
-        local anchor = snap[#snap]
-        for i = #lines, 1, -1 do
-            if lines[i] == anchor then
-                local matched = true
-                local check = math.min(3, #snap, i)
-                for k = 1, check - 1 do
-                    if lines[i - k] ~= snap[#snap - k] then matched = false; break end
-                end
-                if matched then start = i + 1; break end
-            end
-        end
-    end
-    local out = {}
-    for i = start, #lines do
-        if not lines[i]:match("^%s*$") then out[#out + 1] = lines[i] end
-    end
-    if #out == 0 then
-        for i = math.max(1, #lines - limit + 1), #lines do
-            if not lines[i]:match("^%s*$") then out[#out + 1] = lines[i] end
-        end
-    elseif limit > 0 and #out > limit then
-        out = vim.list_slice(out, #out - limit + 1)
-    end
-    return table.concat(out, "\n")
-end
-
 function M.stop(a)
-    remove_sock(a[1])
-    os.remove(marker(a[1], "seen"))
     pcall(vim.api.nvim_buf_delete, worker(a[1]), { force = true })
     return "stopped"
 end
@@ -423,6 +395,16 @@ function M.status(a)
     return "alive " .. tostring(vim.b[b].nvimctl or "?")
 end
 
+function M.state(a)
+    local b = find(a[1])
+    if not b then return "missing" end
+    if not job_of(b) then return "dead " .. tostring(vim.b[b].nvimctl_exit or 1) end
+    if vim.b[b].nvimctl_started then return "busy" end
+    if vim.b[b].nvimctl_done then return "done" end
+    if vim.b[b].nvimctl_busy_since then return "busy" end
+    return "free"
+end
+
 local function short_cwd(p)
     if not p or p == "" then return "" end
     local home = os.getenv("HOME")
@@ -433,7 +415,7 @@ local function short_cwd(p)
 end
 
 function M.list(a)
-    local sdir, max = a[1] or state_dir(), tonumber(a[2]) or 6
+    local max = tonumber(a[1]) or 6
     local named = {}
     for _, b in ipairs(vim.api.nvim_list_bufs()) do
         if vim.api.nvim_buf_is_valid(b) then
@@ -450,13 +432,13 @@ function M.list(a)
             local b, n = it.b, it.name
             local state
             if not job_of(b) then state = "dead"
-            elseif uv.fs_stat(sdir .. "/" .. n .. ".done") and not uv.fs_stat(sdir .. "/" .. n .. ".seen") then state = "done"
-            elseif uv.fs_stat(sdir .. "/" .. n .. ".started") then state = "busy"
-            elseif uv.fs_stat(sdir .. "/" .. n .. ".busy") and not uv.fs_stat(sdir .. "/" .. n .. ".done") then state = "busy"
+            elseif vim.b[b].nvimctl_started then state = "busy"
+            elseif vim.b[b].nvimctl_done then state = "done"
+            elseif vim.b[b].nvimctl_busy_since then state = "busy"
             else state = "free" end
-            local since = uv.fs_stat(sdir .. "/" .. n .. ".busy") or uv.fs_stat(sdir .. "/" .. n .. ".started")
-            if since and since.mtime then
-                local mins = math.floor((os.time() - since.mtime.sec) / 60)
+            local since = vim.b[b].nvimctl_busy_since
+            if since then
+                local mins = math.floor((os.time() - since) / 60)
                 if mins > 0 then state = state .. (" %dm"):format(mins) end
             end
             local t = tab_of(b)

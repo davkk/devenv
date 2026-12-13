@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# nvimctl - drive named agent workers in terminals inside the host nvim.
 set -u
 
-ROOT=${XDG_RUNTIME_DIR:-/tmp}/nvimctl
 MAX=${NVIMCTL_MAX:-6}
 LAYOUT=${NVIMCTL_LAYOUT:-split}
 
@@ -26,28 +24,19 @@ usage() {
 usage: COMMAND [ARGS]
 
   spawn [-t] NAME -- CMD...                           start a worker (no task); waits up to 5s for its first screen
-  send NAME @FILE|TEXT...                             send anytime; prints sent once pasted; never waits for the turn
-  wait [--any] [NAME...]                              block for the turn, print the text since the task snapshot; --any = first to finish; free with nothing undrained prints 'nothing undrained' at once
-  list | stop NAME                                    list marks names owned by another socket with (other)
-  read NAME [N|--all]                                 print last N screen lines (default 50)
-  input NAME TEXT...                                  special chars/simple keys only (\r \e \xHH ...); message text goes through send
+  send NAME @FILE|TEXT...                             deliver a task anytime; prints 'sent'
+  wait [--any] [NAME...]                              block until turn-end, print nothing; --any = first to finish
+  list | stop NAME                                    list workers in $NVIM / kill and remove one
+  read NAME [N|--all]                                 print buffer scrollback (default last 50 lines)
+  input NAME TEXT...                                  special keys only (\r \e \xHH ...); text goes through send
 
-  spawn NAME -- CMD... starts the agent and waits until its screen has content (bounded to 5s; reaching the deadline also succeeds), e.g. -- claude --model sonnet --permission-mode auto
-  It opens as a split in your tab. -t gives it a fresh tab instead, which is how a ticket or
-  worktree gets its own workspace. list shows the agents, their tabs and the free slots.
-  send NAME ... delivers and prints 'sent'; collect with wait NAME, backgrounded when you have other work.
-  wait NAME blocks until the turn ends, prints the screen diff since the task snapshot, and consumes nothing: it unlinks nothing and advances .seen; a free worker with nothing undrained prints 'nothing undrained' immediately, exit 0. read NAME [N] shows the raw last N buffer lines.
-  send/wait/read/stop/input resolve NAME by its recorded socket ($ROOT/NAME.sock) when it is missing under $NVIM; list marks other-socket names.
-  Agent died: wait prints 'exit N', exit 1.
-  wait also covers recovery (a send that died after pasting) and --any first-to-finish.
-  Turn-end is the terminal signal, nothing else: OSC 7501 state done/error/idle, or OSC 9;4 progress 0. The text is everything the agent wrote since the task arrived, read from the buffer scrollback.
-  Follow-ups: send the same name again anytime; the agent keeps its context.
-  Limits: NVIMCTL_MAX (6) agents in all. list shows the count and how long a busy agent has been working.
-  A worker gets NVIMCTL_NAME (its address) and $NVIM (the host socket); it reads mem and the
-  layout itself.
-  You cannot send to yourself or to an agent that is waiting on you.
-  Busy agent: send anyway (it lands in the running turn where the harness steers, queues where it queues), then wait NAME collects it. Or input NAME '\e' to end its turn, wait NAME, then send again.
-  Never send Ctrl-C ('\003'): it ends a Claude Code agent.
+  spawn opens a split in your tab (-t: fresh tab). Closing a worker's last window stops it.
+  Busy worker: send anyway (it steers or queues); follow-ups reuse the name and keep context.
+  Do not send to yourself or to a worker blocked waiting on you.
+  wait on a free worker prints 'no turn in progress' at once; on death 'exit N', exit 1.
+  Turn-end is the only wake signal: OSC 7501 done/error/idle, or OSC 9;4 progress 0. Output is read's job.
+  All commands target $NVIM only (pin it in background shells); workers elsewhere are invisible. A worker gets NVIMCTL_NAME.
+  Limits: NVIMCTL_MAX (6) agents. Never send Ctrl-C ('\003'): it ends a Claude Code agent.
 EOF
 }
 
@@ -88,8 +77,6 @@ rpc() { rpc_on "$SOCK" "$@"; }
 
 nvim_live() { nvim --headless --server "$1" --remote-expr '1' </dev/null >/dev/null 2>&1; }
 
-# Caller identity: pid chain and non-shell command names, from ps on both
-# Linux and macOS. Passed to nvim so spawn can find the caller's window.
 pids= exes=
 ancestry() {
     local p=$$ q e i
@@ -119,61 +106,11 @@ my_name() {
 [ -S "$NVIM" ] && nvim_live "$NVIM" || die "run nvimctl inside an nvim terminal (NVIM=$NVIM is not a live nvim)"
 SOCK=$NVIM
 
-D=$ROOT/$(basename "$SOCK")
-mkdir -p "$D" || die "cannot write to $D"
-
 screen() {
     local s
     s=$(try read "$1" "$2") || return 0
     case $s in "" | nvimctl:*) return 0 ;; esac
     printf '%s\n' "$s"
-}
-
-resolve_target() {
-    local name=$1 cand st
-    st=$(try status "$name")
-    case $st in alive\ * | dead) return 0 ;; esac
-    [ -f "$ROOT/$name.sock" ] || return 0
-    cand=$(cat "$ROOT/$name.sock" 2>/dev/null)
-    [ -n "$cand" ] || return 0
-    [ "$cand" = "$SOCK" ] && return 0
-    if [ -S "$cand" ] && nvim_live "$cand"; then
-        SOCK=$cand
-        D=$ROOT/$(basename "$SOCK")
-        mkdir -p "$D" || die "cannot write to $D"
-    else
-        rm -f "$ROOT/$name.sock"
-    fi
-    return 0
-}
-
-is_undrained() {
-    [ -f "$D/$1.done" ] || return 1
-    [ ! -e "$D/$1.seen" ] || [ "$D/$1.done" -nt "$D/$1.seen" ]
-}
-
-is_active() {
-    [ -f "$D/$1.started" ] && return 0
-    [ -f "$D/$1.busy" ] && [ ! -f "$D/$1.done" ] && return 0
-    return 1
-}
-
-claim_seen() {
-    local done="$D/$1.done" seen="$D/$1.seen"
-    [ -f "$done" ] || return 1
-    if [ ! -e "$seen" ]; then
-        ( set -C; : > "$seen" ) 2>/dev/null && return 0
-    fi
-    if [ "$done" -nt "$seen" ]; then
-        touch "$seen" 2>/dev/null && return 0
-    fi
-    return 1
-}
-
-turn_text() {
-    local name=$1 diff_out
-    diff_out=$(try diff "$name" 0)
-    if [ -n "$diff_out" ]; then printf '%s\n' "$diff_out"; else screen "$name" 15; fi
 }
 
 wait_ready() {
@@ -186,57 +123,34 @@ wait_ready() {
 }
 
 wait_for() {
-    local name=$1 code
-    resolve_target "$name"
-    if [ "$(try status "$name")" = missing ]; then
-        [ -f "$D/$name.done" ] || [ -f "$D/$name.exit" ] || die "no worker '$name'"
-    fi
+    local name=$1 st code
     while :; do
-        if [ -f "$D/$name.done" ]; then
-            if is_undrained "$name"; then
-                if claim_seen "$name"; then
-                    turn_text "$name"
-                    return 0
-                fi
-                echo "nothing undrained"
-                return 0
-            fi
-            if ! is_active "$name"; then
-                echo "nothing undrained"
-                return 0
-            fi
-        fi
-        if [ -f "$D/$name.exit" ] || [ "$(try alive "$name")" != 1 ]; then
-            sleep 0.2
-            code=$(cat "$D/$name.exit" 2>/dev/null)
-            rm -f "$D/$name.exit" "$D/$name.busy" "$D/$name.from"
-            echo "exit ${code:-1}"
-            screen "$name" 15
-            return 1
-        fi
-        if ! is_active "$name"; then
-            echo "nothing undrained"
-            return 0
-        fi
+        st=$(try state "$name")
+        case $st in
+            done) return 0 ;;
+            dead*)
+                code=${st#dead }
+                case $code in "" | *[!0-9-]*) code=1 ;; esac
+                echo "exit $code"
+                return 1 ;;
+            busy) ;;
+            missing) die "no worker '$name'" ;;
+            *)
+                echo "no turn in progress"
+                return 0 ;;
+        esac
         sleep 2
     done
 }
 
 paste_task() {
-    local name=$1 mode=$2 payload=$3 me=$4 steer=0
-    if [ -f "$D/$name.started" ] || { [ -f "$D/$name.busy" ] && [ ! -f "$D/$name.done" ]; }; then steer=1; fi
-    if [ "$steer" = 0 ]; then
-        rm -f "$D/$name.exit"
-        date +%s > "$D/$name.busy" || die "cannot write to $D"
-        if [ -n "$me" ]; then printf '%s\n' "$me" > "$D/$name.from"; else rm -f "$D/$name.from"; fi
-    fi
-    fail() { [ "$steer" = 0 ] && rm -f "$D/$name.busy" "$D/$name.from"; exit 1; }
-    host_call send_task "$name" "$mode" "$payload" "$steer" >/dev/null || fail
+    local name=$1 mode=$2 payload=$3
+    host_call send_task "$name" "$mode" "$payload" >/dev/null || exit 1
     echo sent
 }
 
 deliver() {
-    local name=$1 mode payload f me='' st='' n
+    local name=$1 mode payload f me='' st=''
     shift
     [ $# -gt 0 ] || die "usage: nvimctl send NAME @FILE|TEXT..."
     if [ $# -eq 1 ] && [ "${1:0:1}" = @ ]; then
@@ -255,17 +169,10 @@ deliver() {
         case $payload in '!'*) die "task must not start with '!'" ;; esac
         mode=text
     fi
-    resolve_target "$name"
     ancestry
     me=$(my_name)
     if [ -n "$me" ]; then
         [ "$me" = "$name" ] && die "'$name' is you; do the task yourself"
-        n=$me
-        for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
-            [ -f "$D/$n.busy" ] && [ -s "$D/$n.from" ] || break
-            n=$(cat "$D/$n.from")
-            [ "$n" = "$name" ] && die "'$name' is waiting on you; end your turn with your result instead"
-        done
     fi
     for _ in 1 2 3 4 5; do
         st=$(try status "$name")
@@ -283,7 +190,7 @@ deliver() {
         [ -n "$(try read "$name" 3)" ] && break
         sleep 0.3
     done
-    paste_task "$name" "$mode" "$payload" "$me"
+    paste_task "$name" "$mode" "$payload"
     return $?
 }
 
@@ -309,7 +216,6 @@ spawn)
     [ $# -gt 0 ] || die "usage: nvimctl spawn [-t] NAME -- CMD..."
     cmdv=("$@")
     ancestry
-    resolve_target "$name"
     st=$(try status "$name")
     case $st in
         alive\ *)
@@ -339,22 +245,19 @@ wait)
         if [ $# -gt 0 ]; then
             for n in "$@"; do valid_name "$n"; names+=("$n"); done
         else
-            for f in "$D"/*.busy "$D"/*.started "$D"/*.done; do
-                [ -e "$f" ] || continue
-                n=$(basename "$f"); n=${n%.*}
-                dup=0
-                for m in "${names[@]:-}"; do [ -n "$m" ] && [ "$m" = "$n" ] && dup=1; done
-                [ $dup -eq 0 ] && names+=("$n")
-            done
-            [ ${#names[@]} -gt 0 ] || die "no uncollected workers to wait on"
+            list_out=$(host_call list "$MAX")
+            if [ "${list_out%%$'\n'*}" != "no named agents" ]; then
+                while read -r n _; do
+                    [ -n "$n" ] && [ "$n" != "all:" ] && names+=("$n")
+                done <<< "$list_out"
+            fi
+            [ ${#names[@]} -gt 0 ] || die "no workers to wait on"
         fi
         while :; do
             for n in "${names[@]}"; do
-                resolve_target "$n"
-                if is_undrained "$n" || [ -f "$D/$n.exit" ] || [ "$(try alive "$n")" != 1 ]; then
-                    wait_for "$n"
-                    exit $?
-                fi
+                case $(try state "$n") in
+                    done | dead*) wait_for "$n"; exit $? ;;
+                esac
             done
             sleep 2
         done
@@ -367,36 +270,11 @@ wait)
 stop)
     valid_name "${1:-}"
     name=$1
-    resolve_target "$name"
     host_call stop "$name" >/dev/null || exit 1
-    rm -f "$D/$name.busy" "$D/$name.done" "$D/$name.exit" "$D/$name.started" "$D/$name.from" "$D/$name.seen"
-    rm -f "$ROOT/$name.sock"
     printf 'stopped\n'
     ;;
 list)
-    foreign=''
-    for f in "$ROOT"/*.sock; do
-        [ -e "$f" ] || continue
-        other=$(cat "$f" 2>/dev/null)
-        [ -n "$other" ] && [ "$other" != "$SOCK" ] || continue
-        [ -S "$other" ] && nvim_live "$other" || continue
-        printf -v line '%s (other socket: %s)\n' "$(basename "$f" .sock)" "$other"
-        foreign+="$line"
-    done
-    out=$(host_call list "$D" "$MAX") || exit 1
-    if [ -z "$foreign" ]; then
-        printf '%s\n' "$out"
-    else
-        inserted=0
-        while IFS= read -r line; do
-            if [ $inserted -eq 0 ] && [[ $line =~ ^all:\  ]]; then
-                printf '%s' "$foreign"
-                inserted=1
-            fi
-            printf '%s\n' "$line"
-        done <<< "$out"
-        [ $inserted -eq 1 ] || printf '%s' "$foreign"
-    fi
+    host_call list "$MAX"
     ;;
 input)
     valid_name "${1:-}"
@@ -408,7 +286,6 @@ input)
     stripped=$(printf '%s' "$text" | sed 's/\x1b\[[0-9;]*[A-Za-z]//g; s/\x1b.//g')
     printable=$(printf '%s' "$stripped" | tr -d '[:cntrl:][:space:]' | wc -c)
     [ "$printable" -le 1 ] || die "input is only for special chars and simple keys; use nvimctl send $name @FILE|TEXT for message text"
-    resolve_target "$name"
     host_call send "$name" "$text" >/dev/null || exit 1
     ;;
 read)
@@ -421,7 +298,6 @@ read)
         *[!0-9]*) die "bad line count '${2}'" ;;
         *) limit=$2 ;;
     esac
-    resolve_target "$name"
     host_call read "$name" "$limit"
     ;;
 *)
