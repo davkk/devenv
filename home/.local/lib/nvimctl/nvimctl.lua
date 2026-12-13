@@ -384,6 +384,22 @@ function M.stop(a)
     return "stopped"
 end
 
+-- stop keeps the split: the dead worker stays readable and respawn reuses the
+-- window. close is cleanup: kill, then drop the split (WinClosed drops the buf).
+function M.close(a)
+    local buf = worker(a[1])
+    local job = job_of(buf)
+    if job then
+        pcall(vim.fn.jobstop, job)
+        pcall(vim.fn.jobwait, { job }, 1000)
+    end
+    for _, w in ipairs(vim.fn.win_findbuf(buf)) do
+        pcall(vim.api.nvim_win_close, w, true)
+    end
+    if vim.api.nvim_buf_is_valid(buf) then pcall(vim.api.nvim_buf_delete, buf, { force = true }) end
+    return "closed"
+end
+
 function M.alive(a) return job_of(find(a[1])) and "1" or "0" end
 
 function M.status(a)

@@ -25,11 +25,13 @@ usage: COMMAND [ARGS]
   spawn NAME -- CMD...                                start a worker in a split; waits up to 5s for its first screen
   send NAME @FILE|TEXT...                             deliver a task anytime; prints 'sent'
   wait [--any] [NAME...]                              block until turn-end, print nothing; --any = first to finish
-  list | stop NAME                                    list workers in $NVIM / kill and remove one
+  list | stop NAME                                    list workers in $NVIM / kill one (split stays, so you can read it)
+  close NAME                                          kill one and close its split; cleanup uses this
   read NAME [N|--all]                                 print buffer scrollback (default last 50 lines)
   input NAME TEXT...                                  special keys only (\r \e \xHH ...); text goes through send
 
   spawn opens a split in your tab. Closing a worker's last window stops it.
+  Clean up with close: stop only kills, leaving the split behind.
   Busy worker: send anyway (it steers or queues); follow-ups reuse the name and keep context.
   Do not send to yourself or to a worker blocked waiting on you.
   wait on a free worker prints 'no turn in progress' at once; on death 'exit N', exit 1.
@@ -267,6 +269,12 @@ stop)
     name=$1
     host_call stop "$name" >/dev/null || exit 1
     printf 'stopped\n'
+    ;;
+close)
+    valid_name "${1:-}"
+    name=$1
+    host_call close "$name" >/dev/null || exit 1
+    printf 'closed\n'
     ;;
 list)
     host_call list "$MAX"
