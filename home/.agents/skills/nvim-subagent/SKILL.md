@@ -23,7 +23,7 @@ Harness commands and flags:
 |harness|command|flags|
 |-|-|-|
 |claude|`claude --permission-mode auto`|`--model <m> --effort <l>`|
-|codex|`codex --sandbox workspace-write --ask-for-approval never --dangerously-bypass-hook-trust`|`--model <m> -c model_reasoning_effort='"<l>"'`|
+|codex|`codex --sandbox workspace-write --ask-for-approval never`|`--model <m> -c model_reasoning_effort='"<l>"'`|
 |cursor|`cursor-agent --sandbox enabled --trust`|`--model '<m>[effort=<l>]'`|
 |opencode|`opencode mini --standalone`|`--model <provider/model>`|
 |pi|`env PI_PROGRAM_STATUS=1 pi`|`--model <m>:<l>`|
