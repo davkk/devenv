@@ -8,6 +8,10 @@ Do not write or run tests when not asked for it.
 
 Prefer delegation of tasks through my `nvim-subagent` skill over builtin feature of the harness you are running in.
 
+## English corrections
+
+At the end of a substantive turn, if my prose has a reusable improvement in idioms, collocations, phrasal verbs, or grammar, show at most two and append them deduplicated to `~/notes/english-log.md` (by date, no separate idiom summary): line 1 *my words* (wrapped in asterisks), line 2 cleaner form `(1 pairing / 2 grammar / 3 sentence: reason)`; unlabelled, blank line between entries, no bullets/arrows. Skip shorthand, typos, code, paths, names; if nothing qualifies, add nothing. Main agent only; workers never append.
+
 ## Memory
 
 `mem` is `sqlite3` on a shared memory db (`~/.mem/mem.db`); `mem help` has the queries. It persists across sessions, models and harnesses, so it holds what you'd otherwise lose: user preferences, decisions and why, facts about their setup, events with lasting effect. It is not a log: no task status, no scratch notes, no secrets.
