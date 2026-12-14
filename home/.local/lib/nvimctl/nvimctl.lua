@@ -220,6 +220,19 @@ local function rightmost_window(tab)
     return best
 end
 
+local function bottom_window(tab, anchor)
+    local col = vim.api.nvim_win_get_position(anchor)[2]
+    local best, bestrow = 0, -1
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
+        local cfg = vim.api.nvim_win_get_config(w)
+        if cfg.relative == "" then
+            local pos = vim.api.nvim_win_get_position(w)
+            if pos[2] == col and pos[1] > bestrow then best, bestrow = w, pos[1] end
+        end
+    end
+    return best
+end
+
 function M.spawn(a)
     local cwd, pids, from, name = a[1], a[2], a[3], a[4]
     local max = tonumber(a[5]) or 6
@@ -254,9 +267,12 @@ function M.spawn(a)
         tab = vim.api.nvim_win_get_tabpage(reuse)
         vim.api.nvim_win_set_buf(win, buf)
     else
-        local target = rightmost_window(tab)
+        local target, dir = rightmost_window(tab), "right"
+        if (from or "") ~= "" then
+            target, dir = bottom_window(tab, anchor), "below"
+        end
         if target == 0 then target = anchor end
-        local ok, w = pcall(vim.api.nvim_open_win, buf, false, { split = "right", win = target })
+        local ok, w = pcall(vim.api.nvim_open_win, buf, false, { split = dir, win = target })
         if ok then win = w end
     end
     vim.b[buf].nvimctl_tab = tab

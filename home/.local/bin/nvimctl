@@ -32,6 +32,7 @@ usage: COMMAND [ARGS]
   done                                                signal turn-end for $NVIMCTL_NAME (for harness stop hooks)
 
   spawn NAME -- CMD... opens a split in your tab and waits until its screen settles (up to 6s once drawn, 10s if empty), e.g. -- claude --model sonnet --permission-mode auto
+  From an unnamed terminal the split opens as a new column on the right; from a worker it opens below, at the bottom of the caller's column.
   Closing a worker's last window stops it. Clean up with close: stop only kills, leaving the split behind (respawn reuses it).
   send NAME ... delivers and prints 'sent'; collect with wait NAME, backgrounded when you have other work.
   wait NAME prints the last 50 screen lines once per completed turn. An idle worker with no uncollected result prints 'nothing undrained' and exits 0. read NAME [N|--all] shows more scrollback.

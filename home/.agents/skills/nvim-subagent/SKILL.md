@@ -14,7 +14,7 @@ nvimctl list | read NAME [N|--all] | input NAME KEYS | stop NAME | close NAME
 
 `nvimctl --help` is the command reference; `nvimctl list` shows the live state. Wait for `spawn` to finish before calling `send`.
 
-Workers open as splits in your tab. Two splits fit; three gets unreadable. Check `nvimctl list` before spawning. If your tab is full, wait for a worker or close an idle one, then spawn again. Send follow-ups to an existing worker instead of spawning a new one.
+Workers open as splits in your tab: from an unnamed terminal, a new column on the right; from a worker, below it in that column. Two worker columns fit; three get unreadable. Check `nvimctl list` before spawning. If your tab is full, wait for a worker or close an idle one, then spawn again. Send follow-ups to an existing worker instead of spawning a new one.
 
 When the user asks to clean up or shut workers down, `nvimctl close NAME` each one: it kills the process and closes the split. `stop` only kills, leaving the split to read.
 
