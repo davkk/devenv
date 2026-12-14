@@ -162,15 +162,39 @@ local function watch(buf)
     end
     vim.api.nvim_create_autocmd("BufWinEnter", { group = group, buffer = buf, callback = show_bar })
     show_bar()
+    local has_root_status = false
     vim.api.nvim_create_autocmd("TermRequest", { group = group, buffer = buf, callback = function(ev)
         local seq = type(ev.data) == "table" and ev.data.sequence or ""
-        local s = seq:match("^\27%]7501;state=(%w+)")
-        local p = seq:match("^\27%]9;4;(%d)")
-        if s == "working" or (p and p ~= "0") then
-            start_turn(buf)
-        elseif s == "done" or s == "error" or s == "idle" or p == "0" then
-            finish_turn(buf, "osc")
+        local status = seq:match("^\27%]7501;(.*)$")
+        if status == "?" then
+            vim.api.nvim_chan_send(vim.bo[buf].channel,
+                "\27]7501;?:states=idle,working,done,blocked,error" .. (ev.data.terminator or "\27\\"))
+            return
         end
+        if status then
+            local state
+            for field in status:gmatch("[^:]+") do
+                local key, value = field:match("^%s*([a-z]+)%s*=%s*(.-)%s*$")
+                if key == "id" then return end -- Child status does not describe the worker's turn.
+                if key == "state" then state = value end
+            end
+            if state == "working" then
+                has_root_status = true
+                start_turn(buf)
+            elseif state == "blocked" then
+                has_root_status = true
+            elseif state == "done" or state == "error" or state == "idle" then
+                has_root_status = true
+                finish_turn(buf, "osc")
+            elseif state == "clear" then
+                has_root_status = false
+            end
+            return
+        end
+        if has_root_status then return end
+        local p = seq:match("^\27%]9;4;(%d)")
+        if p == "0" then finish_turn(buf, "osc")
+        elseif p then start_turn(buf) end
     end })
     vim.api.nvim_create_autocmd("WinClosed", { group = group, buffer = buf, callback = function()
         vim.schedule(function()

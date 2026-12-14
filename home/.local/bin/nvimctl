@@ -37,7 +37,8 @@ usage: COMMAND [ARGS]
   wait NAME prints the last 50 screen lines once per completed turn. An idle worker with no uncollected result prints 'nothing undrained' and exits 0. read NAME [N|--all] shows more scrollback.
   Agent died: wait prints 'exit N', exit 1.
   wait also covers recovery (a send that died after pasting) and --any first-to-finish.
-  Turn-end comes from terminal signals (OSC 7501, OSC 9;4) or `nvimctl done` from a stop hook. Turn state lives in Neovim, and output comes from terminal scrollback.
+  Workers can query OSC 7501 support. After a root working report, root done, error, or idle ends the turn; child reports do not.
+  OSC 9;4 progress is a fallback for workers without root status reports. Stop hooks can still call `nvimctl done`.
   Follow-ups: send the same name again anytime; the agent keeps its context.
   Limits: NVIMCTL_MAX (6) agents in all. list shows the count and how long a busy agent has been working.
   A worker gets NVIMCTL_NAME (its address) and $NVIM (the host socket); it reads mem and the
