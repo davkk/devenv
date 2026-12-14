@@ -5,11 +5,16 @@ description: "Use when this session runs in an nvim terminal and should hand wor
 
 An agent is a named terminal in a Neovim instance.
 
-`nvimctl --help` is the command reference; `nvimctl list` shows the live state. `wait` only blocks until turn-end and prints nothing; retrieve output with `nvimctl read NAME [N|--all]`.
+```
+nvimctl spawn [-t] NAME -- CMD...
+nvimctl send NAME @FILE|TEXT...
+nvimctl wait [--any] [NAME...]
+nvimctl list | read NAME [N|--all] | input NAME KEYS | stop NAME | close NAME
+```
 
-Workers open as splits in your tab. Two splits fit; three gets unreadable. Check `nvimctl list` before spawning. If your tab is full, wait for a worker or close an idle one, then spawn again. Send follow-ups to an existing worker instead of spawning a new one.
+`nvimctl --help` is the command reference; `nvimctl list` shows the live state. Wait for `spawn` to finish before calling `send`.
 
-When the user asks to clean up or shut workers down, `nvimctl close NAME` each one: it kills the process and closes the split. `stop` only kills, leaving the split to read.
+Workers open as splits in your tab by default. Check `list` before spawning; send follow-ups to an existing worker when possible. Use `-t` for a fresh tab. When asked to clean up, `nvimctl close NAME` stops the worker and closes its split.
 
 Harness commands and flags:
 
