@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -u
 
-MAX=${NVIMCTL_MAX:-6}
+MAX=${NVIMCTL_MAX:-3}
 
 self=$0
 while [ -L "$self" ]; do
