@@ -24,10 +24,10 @@ usage: COMMAND [ARGS]
 
   spawn NAME -- CMD...                                start a worker in a split; waits for its screen to settle
   send NAME @FILE|TEXT...                             send anytime; prints sent once pasted; never waits for the turn
-  wait [--any] [NAME...]                              block for the turn, print the last 50 screen lines; --any = first to finish; free with nothing undrained prints 'nothing undrained' at once
+  wait [--any] [NAME...]                              block for the turn, print the last 20 screen lines; --any = first to finish; free with nothing undrained prints 'nothing undrained' at once
   list | stop NAME                                    list workers in $NVIM / kill one (split stays, so you can read it)
   close NAME                                          kill one and close its split; cleanup uses this
-  read NAME [N|--all]                                 print last N screen lines (default 50)
+  read NAME [N|--all]                                 print last N screen lines (default 20)
   input NAME TEXT...                                  special chars/simple keys only (\r \e \xHH ...); message text goes through send
   done                                                signal turn-end for $NVIMCTL_NAME (for harness stop hooks)
 
@@ -35,7 +35,7 @@ usage: COMMAND [ARGS]
   From an unnamed terminal the split opens as a new column on the right; from a worker it opens below, at the bottom of the caller's column.
   Closing a worker's last window stops it. Clean up with close: stop only kills, leaving the split behind (respawn reuses it).
   send NAME ... delivers and prints 'sent'; collect with wait NAME, backgrounded when you have other work.
-  wait NAME prints the last 50 screen lines once per completed turn. An idle worker with no uncollected result prints 'nothing undrained' and exits 0. read NAME [N|--all] shows more scrollback.
+  wait NAME prints the last 20 screen lines once per completed turn. An idle worker with no uncollected result prints 'nothing undrained' and exits 0. read NAME [N|--all] shows more scrollback.
   Agent died: wait prints 'exit N', exit 1.
   wait also covers recovery (a send that died after pasting) and --any first-to-finish.
   Workers can query OSC 7501 support. After a root working report, root done, error, or idle ends the turn; child reports do not.
@@ -256,7 +256,7 @@ input)
 read)
     valid_name "${1:-}"
     name=$1
-    limit=50
+    limit=20
     case ${2:-} in
         "") ;;
         --all) limit=all ;;

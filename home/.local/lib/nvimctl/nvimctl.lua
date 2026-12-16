@@ -68,8 +68,12 @@ local function tab_of(b)
 end
 
 local function trimmed_lines(buf)
-    local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-    while #lines > 0 and lines[#lines]:match("^%s*$") do table.remove(lines) end
+    local lines = {}
+    for _, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
+        line = line:gsub("%s+$", "")
+        if line ~= "" or (#lines > 0 and lines[#lines] ~= "") then lines[#lines + 1] = line end
+    end
+    while #lines > 0 and lines[#lines] == "" do table.remove(lines) end
     return lines
 end
 
@@ -101,7 +105,7 @@ end
 
 local function finish_turn(buf, source)
     local turn = vim.b[buf].nvimctl_turn
-    if not turn or turn.phase ~= "busy" or turn.finishing or (source ~= "hook" and not turn.started) then return end
+    if not turn or turn.phase ~= "busy" or turn.finishing or (source ~= "hook" and source ~= "quiet" and not turn.started) then return end
     local id = turn.id
     turn.finishing = true
     vim.b[buf].nvimctl_turn = turn
@@ -163,6 +167,26 @@ local function watch(buf)
     vim.api.nvim_create_autocmd("BufWinEnter", { group = group, buffer = buf, callback = show_bar })
     show_bar()
     local has_root_status = false
+    local has_signal = false
+    local last_change = uv.now()
+    local quiet_turn = nil
+    vim.api.nvim_buf_attach(buf, false, { on_lines = function() last_change = uv.now() end })
+    local quiet = uv.new_timer()
+    quiet:start(250, 250, vim.schedule_wrap(function()
+        if not vim.api.nvim_buf_is_valid(buf) then
+            if not quiet:is_closing() then quiet:stop(); quiet:close() end
+            return
+        end
+        if has_signal then return end
+        local turn = vim.b[buf].nvimctl_turn
+        if not turn or turn.phase ~= "busy" or turn.finishing then return end
+        if turn.id ~= quiet_turn then
+            quiet_turn = turn.id
+            last_change = uv.now()
+            return
+        end
+        if uv.now() - last_change >= 1500 then finish_turn(buf, "quiet") end
+    end))
     vim.api.nvim_create_autocmd("TermRequest", { group = group, buffer = buf, callback = function(ev)
         local seq = type(ev.data) == "table" and ev.data.sequence or ""
         local status = seq:match("^\27%]7501;(.*)$")
@@ -175,22 +199,31 @@ local function watch(buf)
             local state
             for field in status:gmatch("[^:]+") do
                 local key, value = field:match("^%s*([a-z]+)%s*=%s*(.-)%s*$")
-                if key == "id" then return end -- Child status does not describe the worker's turn.
+                if key == "id" then
+                    has_signal = true -- Child status does not describe the worker's turn.
+                    return
+                end
                 if key == "state" then state = value end
             end
             if state == "working" then
                 has_root_status = true
+                has_signal = true
                 start_turn(buf)
             elseif state == "blocked" then
                 has_root_status = true
+                has_signal = true
             elseif state == "done" or state == "error" or state == "idle" then
                 has_root_status = true
+                has_signal = true
                 finish_turn(buf, "osc")
             elseif state == "clear" then
                 has_root_status = false
+                has_signal = true
             end
             return
         end
+        local progress = seq:match("^\27%]9;4;")
+        if progress then has_signal = true end
         if has_root_status then return end
         local p = seq:match("^\27%]9;4;(%d)")
         if p == "0" then finish_turn(buf, "osc")
@@ -204,6 +237,7 @@ local function watch(buf)
         end)
     end })
     vim.api.nvim_create_autocmd("BufDelete", { group = group, buffer = buf, callback = function()
+        if not quiet:is_closing() then quiet:stop(); quiet:close() end
         pcall(vim.api.nvim_del_augroup_by_name, "nvimctl_" .. buf)
     end })
 end
@@ -419,7 +453,7 @@ function M.read(a)
     local lines = trimmed_lines(worker(a[1]))
     local arg = a[2]
     if arg == "all" then return table.concat(lines, "\n") end
-    local limit = tonumber(arg) or 50
+    local limit = tonumber(arg) or 20
     if limit > 0 and #lines > limit then
         local slice = vim.list_slice(lines, #lines - limit + 1)
         table.insert(slice, 1, ("(... showing last %d of %d lines; pass --all for full scrollback)"):format(limit, #lines))
@@ -499,7 +533,7 @@ function M.collect(a)
     for _, item in ipairs(bufs) do
         local status = turn_status(item.b)
         if status == "done" then
-            local text = M.read({ item.name, "50" })
+            local text = M.read({ item.name, "20" })
             vim.b[item.b].nvimctl_turn = nil
             redraw()
             return "done\n" .. text
