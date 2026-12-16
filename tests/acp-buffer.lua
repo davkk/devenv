@@ -39,15 +39,28 @@ end
 local function lines()
     return api.nvim_buf_get_lines(0, 0, -1, false)
 end
-local function row(text)
-    return vim.list_contains(lines(), text) and vim.fn.index(lines(), text) + 1 or nil
+local function row(text, from)
+    local transcript = lines()
+    for i = from or 1, #transcript do
+        if transcript[i] == text then return i end
+    end
+end
+local function user_row(text)
+    local transcript = lines()
+    local ns = api.nvim_get_namespaces().acp_user
+    for _, mark in ipairs(api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })) do
+        if transcript[mark[2] + 1] == text and mark[4].line_hl_group == "AcpUser" then
+            return mark[2] + 1
+        end
+    end
 end
 local function keys(text)
     api.nvim_feedkeys(api.nvim_replace_termcodes(text, true, false, true), "mx", false)
     vim.bo.undolevels = vim.bo.undolevels
 end
 local function move(text)
-    api.nvim_win_set_cursor(0, { assert(row(text), vim.inspect(lines())), 0 })
+    local target = type(text) == "number" and text or row(text)
+    api.nvim_win_set_cursor(0, { assert(target, vim.inspect(lines())), 0 })
     api.nvim_exec_autocmds("CursorMoved", { buffer = 0 })
 end
 local function expect(want, got)
@@ -118,7 +131,7 @@ expect({
     { type = "image", mimeType = "image/jpeg", data = vim.base64.encode("image bytes") },
 }, prompts[2].params.prompt)
 acp.render()
-assert(row("> Follow-up") and row("> second line") and row("> [Image]"), vim.inspect(lines()))
+assert(user_row("Follow-up") and user_row("second line") and user_row("[Image]"), vim.inspect(lines()))
 assert(row("First answer") and row("Keep this — still streaming"))
 expect("", lines()[#lines()])
 
@@ -126,7 +139,7 @@ move("First answer")
 local cursor = api.nvim_win_get_cursor(0)
 chunk("Another reply")
 assert(vim.wait(1000, function() return row("Another reply") ~= nil end))
-assert(row("> First question") and row("First answer"))
+assert(user_row("First question") and row("First answer"))
 expect(cursor, api.nvim_win_get_cursor(0))
 expect("", lines()[#lines()])
 local tick = api.nvim_buf_get_changedtick(0)
@@ -208,7 +221,7 @@ assert(vim.wait(1000, function() return queued_count() == 1 end))
 assert(acp.ask("Steer second"))
 assert(vim.wait(1000, function() return queued_count() == 2 end))
 expect(2, #prompts)
-assert(not row("> Steer first") and not row("> Steer second"))
+assert(not user_row("Steer first") and not user_row("Steer second"))
 assert(row("Steer first") and row("full detail") and row("Steer second"))
 local namespaces = api.nvim_get_namespaces()
 local rule = api.nvim_buf_get_extmarks(0, namespaces.acp_rule, 0, -1, {})[1]
@@ -251,7 +264,7 @@ expect(2, queued_count())
 keys("G<CR>")
 assert(vim.wait(1000, function() return queued_count() == 1 end))
 expect("Steer first\nfull detail revised", prompts[3].params.prompt[1].text)
-assert(row("> Steer first") and row("> full detail revised") and not row("> Steer second"))
+assert(user_row("Steer first") and user_row("full detail revised") and not user_row("Steer second"))
 expect({ "Recall me", "second recalled line", "", "unfinished draft" }, vim.list_slice(lines(), #lines() - 3))
 move("Recall me")
 keys("dG")
@@ -259,7 +272,7 @@ acp.render()
 rpc({ id = prompts[3].id, result = { stopReason = "end_turn" } })
 assert(vim.wait(1000, function() return queued_count() == 0 end))
 expect("Steer second", prompts[4].params.prompt[1].text)
-assert(acp.info().busy and row("> Steer second"))
+assert(acp.info().busy and user_row("Steer second"))
 local function activity()
     local first = divider()[1]
     return first[2] == "AcpActivity" and first[1] or ""
@@ -305,14 +318,14 @@ end
 local warning
 vim.notify = function(message) warning = message end
 
-move("> Follow-up")
+move(user_row("Follow-up"))
 keys("i")
-assert(row("Follow-up") and row("second line") and row("> Follow-up"))
-move("second line")
+assert(row("Follow-up", user_row("Follow-up") + 1))
+move(row("second line", user_row("second line") + 1))
 keys("A revised<CR><Esc>")
 assert(vim.wait(1000, function() return warning ~= nil end))
 assert(warning:match("fork boundary"))
-assert(row("> Steer second") and row("second line revised"))
+assert(user_row("Steer second") and row("second line revised"))
 expect("test", acp.info().session_id)
 expect(4, #prompts)
 
@@ -325,8 +338,8 @@ expect("branch", resumed)
 expect("branch", prompts[5].params.sessionId)
 expect("Follow-up\nsecond line revised", prompts[5].params.prompt[1].text)
 expect(vim.base64.encode("image bytes"), prompts[5].params.prompt[2].data)
-assert(row("> First question") and row("First answer") and row("> second line revised"))
-assert(not row("> second line") and not row("Another reply") and not row("> Steer second") and not row("Steered reply"))
+assert(user_row("First question") and row("First answer") and user_row("second line revised"))
+assert(not user_row("second line") and not row("Another reply") and not user_row("Steer second") and not row("Steered reply"))
 rpc({ method = "session/update", params = { sessionId = "test", update = {
     sessionUpdate = "agent_message_chunk", content = { type = "text", text = "Stale update" },
 } } })
@@ -355,7 +368,7 @@ vim.system = function(argv, _, callback)
 end
 keys("Gu")
 assert(vim.wait(1000, function() return acp.info().session_id == "branch2" end))
-assert(row("> First question") and not row("> Follow-up"))
+assert(user_row("First question") and not user_row("Follow-up"))
 expect(5, #prompts)
 
 vim.cmd("enew")
@@ -373,9 +386,9 @@ acp.render()
 warning = nil
 keys("Gu")
 expect(nil, warning)
-move("> Cursor prompt")
+move(user_row("Cursor prompt"))
 vim.cmd("AcpRewind")
 expect("ACP: the connected agent does not support history rewrites", warning)
-assert(row("> Cursor prompt"))
+assert(user_row("Cursor prompt"))
 expect("test", acp.info().session_id)
 assert(vim.v.errmsg == "", vim.v.errmsg)

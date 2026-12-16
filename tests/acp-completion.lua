@@ -49,7 +49,7 @@ assert(not package.loaded.acp and #jobs == 0)
 vim.cmd("AcpStart mock-agent acp")
 local acp = assert(package.loaded.acp)
 assert(vim.wait(1000, function() return acp.info().status == "ready" end))
-assert(acp.ask("Run a task"))
+assert(acp.ask("Run a task\n\n> Literal quote"))
 update(1, { sessionUpdate = "tool_call", toolCallId = "test-tool", kind = "execute", title = "sleep" })
 text(1, "agent_message_chunk", "Started")
 text(1, "agent_message_chunk", ".")
@@ -85,5 +85,9 @@ local row = vim.fn.index(lines(), comment)
 assert(vim.deep_equal(vim.list_slice(lines(), row - 5, row + 3), {
     "Started.", "", "Follow-up.", "", "Later reply.", "", comment, "", "Completed.",
 }), vim.inspect(lines()))
+local first = vim.fn.index(lines(), "Run a task") + 1
+assert(first > 0 and vim.deep_equal(vim.list_slice(lines(), first, first + 2), {
+    "Run a task", "", "> Literal quote",
+}))
 assert(lines()[#lines()] == "Unsent draft")
 assert(acp.info().status == "ready" and #jobs == 1)

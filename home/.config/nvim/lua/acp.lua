@@ -842,14 +842,6 @@ local function new_session(on_wipe, on_sessions)
         return state.tool_rows[vim.api.nvim_win_get_cursor(0)[1]]
     end
 
-    local function quote_text(text)
-        local lines = vim.split(tostring(text or ""), "\n", { plain = true })
-        for i, line in ipairs(lines) do
-            lines[i] = line == "" and ">" or ("> " .. line)
-        end
-        return table.concat(lines, "\n")
-    end
-
     local function notification_body(text)
         if not text then return end
         text = text:gsub("^%s*<timestamp>[^<]*</timestamp>%s*", "", 1)
@@ -1629,7 +1621,7 @@ local function new_session(on_wipe, on_sessions)
                 end
                 local text_part = nil
                 if text ~= "" or #fallback > 0 or #cards == 0 then
-                    text_part = quote_text(clip(text, 200, 20000))
+                    text_part = clip(text, 200, 20000)
                 end
                 local card_text, entries = nil, nil
                 if #cards > 0 then
