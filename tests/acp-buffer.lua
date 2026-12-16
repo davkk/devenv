@@ -54,7 +54,7 @@ local function expect(want, got)
     assert(vim.deep_equal(want, got), "expected " .. vim.inspect(want) .. ", got " .. vim.inspect(got))
 end
 
-acp.setup()
+vim.cmd.runtime("plugin/acp.lua")
 acp.start({ show = false, mcp_servers = {} })
 assert(vim.wait(1000, function() return acp.info().status == "ready" end))
 acp.render()

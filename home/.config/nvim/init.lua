@@ -96,5 +96,3 @@ vim.keymap.set("i", "<C-q>", "<Plug>(quickfill-accept)")
 vim.keymap.set("i", "<C-a>", "<Plug>(quickfill-accept-replace)")
 vim.keymap.set("i", "<C-l>", "<Plug>(quickfill-accept-word)")
 vim.keymap.set("i", "<C-space>", "<Plug>(quickfill-trigger)")
-
-require("acp").setup()

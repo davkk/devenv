@@ -79,7 +79,7 @@ local function picker_lines()
     return vim.tbl_map(function(line) return line[1][1] end, marks[1][4].virt_lines)
 end
 
-acp.setup()
+vim.cmd.runtime("plugin/acp.lua")
 acp.start({ show = false, mcp_servers = {} })
 assert(vim.wait(1000, function() return acp.info().status == "ready" end))
 acp.render()

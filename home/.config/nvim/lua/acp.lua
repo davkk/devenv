@@ -3029,74 +3029,21 @@ function M.resume(session_id, opts)
     })
 end
 
-function M.setup(existing)
-    if existing and existing.buffer() and not session_at(existing.buffer()) then
-        sessions[#sessions + 1] = existing
-        last = existing
+for _, method in ipairs({ "complete_model", "complete_reasoning" }) do
+    M[method] = function(arglead)
+        local session = session_at(vim.api.nvim_get_current_buf()) or last
+        return session and session[method](arglead) or {}
     end
-    vim.api.nvim_set_hl(0, "AcpRule", { link = "NonText", default = true })
-    vim.api.nvim_set_hl(0, "AcpHint", { link = "Comment", default = true })
-    vim.api.nvim_set_hl(0, "AcpUser", { link = "CursorLine", default = true })
-    vim.api.nvim_set_hl(0, "AcpAttachment", { link = "Title", default = true })
-    vim.api.nvim_set_hl(0, "AcpActivity", { link = "AcpRule", default = true })
-    local group = vim.api.nvim_create_augroup("acp_sessions", { clear = true })
-    vim.api.nvim_create_autocmd("BufEnter", {
-        group = group,
-        callback = function(ev) last = session_at(ev.buf) or last end,
-    })
-
-    vim.api.nvim_create_user_command("AcpStart", function(args)
-        local cmd = args.args ~= "" and vim.fn.split(args.args) or nil
-        M.open({ cmd = cmd, focus = true })
-    end, { nargs = "*" })
-    vim.api.nvim_create_user_command("AcpResume", function(args)
-        local id = vim.trim(args.args)
-        M.resume(id ~= "" and id or nil)
-    end, {
-        nargs = "?",
-        complete = function(arglead) return M.complete_session(arglead) end,
-    })
-    vim.api.nvim_create_user_command("AcpAsk", function(args)
-        M.ask(args.args)
-    end, { nargs = "+" })
-    vim.api.nvim_create_user_command("AcpPasteImage", function(args)
-        if args.args ~= "" then
-            M.attach_image_file(vim.fn.expand(args.args))
-        else
-            M.paste_image()
-        end
-    end, { nargs = "?" })
-    vim.api.nvim_create_user_command("AcpClearImages", function()
-        M.clear_attachments()
-    end, {})
-    vim.api.nvim_create_user_command("AcpPreviewImage", function()
-        M.preview_under_cursor()
-    end, {})
-    vim.api.nvim_create_user_command("AcpModel", function(args)
-        M.set_model(args.args ~= "" and args.args or nil)
-    end, {
-        nargs = "?",
-        complete = function(arglead)
-            local session = session_at(vim.api.nvim_get_current_buf()) or last
-            return session and session.complete_model and session.complete_model(arglead) or {}
-        end,
-    })
-    vim.api.nvim_create_user_command("AcpReasoning", function(args)
-        M.set_reasoning(args.args ~= "" and args.args or nil)
-    end, {
-        nargs = "?",
-        complete = function(arglead)
-            local session = session_at(vim.api.nvim_get_current_buf()) or last
-            return session and session.complete_reasoning and session.complete_reasoning(arglead) or {}
-        end,
-    })
-
-    vim.api.nvim_create_user_command("AcpCancel", function()
-        M.cancel()
-    end, {})
-    vim.api.nvim_create_user_command("AcpStop", function()
-        M.stop()
-    end, {})
 end
+
+vim.api.nvim_set_hl(0, "AcpRule", { link = "NonText", default = true })
+vim.api.nvim_set_hl(0, "AcpHint", { link = "Comment", default = true })
+vim.api.nvim_set_hl(0, "AcpUser", { link = "CursorLine", default = true })
+vim.api.nvim_set_hl(0, "AcpAttachment", { link = "Title", default = true })
+vim.api.nvim_set_hl(0, "AcpActivity", { link = "AcpRule", default = true })
+vim.api.nvim_create_autocmd("BufEnter", {
+    group = vim.api.nvim_create_augroup("acp_sessions", { clear = true }),
+    callback = function(ev) last = session_at(ev.buf) or last end,
+})
 
 return M

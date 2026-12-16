@@ -1,7 +1,6 @@
 -- Run from the repo root: nvim --headless -u NONE -l tests/acp-completion.lua
 vim.opt.rtp:prepend("home/.config/nvim")
 
-local acp = require("acp")
 local jobs = {}
 local prompt
 
@@ -24,7 +23,7 @@ end
 vim.fn.chansend = function(job, data)
     local request = vim.json.decode(data)
     if request.method == "session/prompt" then
-        assert(job == 1, "history reader must not send prompts")
+        assert(job == 1)
         prompt = request
     else
         vim.schedule(function()
@@ -42,7 +41,13 @@ vim.fn.chansend = function(job, data)
     return #data
 end
 
-acp.open({ cmd = { "mock-agent", "acp" }, show = false, mcp_servers = {} })
+vim.cmd.runtime("plugin/acp.lua")
+assert(vim.fn.exists(":AcpStart") == 2)
+assert(#vim.fn.getcompletion("AcpResume test", "cmdline") == 0)
+assert(#vim.fn.getcompletion("AcpModel test", "cmdline") == 0)
+assert(not package.loaded.acp and #jobs == 0)
+vim.cmd("AcpStart mock-agent acp")
+local acp = assert(package.loaded.acp)
 assert(vim.wait(1000, function() return acp.info().status == "ready" end))
 assert(acp.ask("Run a task"))
 update(1, { sessionUpdate = "tool_call", toolCallId = "test-tool", kind = "execute", title = "sleep" })
