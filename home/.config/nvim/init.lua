@@ -79,7 +79,7 @@ vim.pack.add {
     { src = "https://github.com/nvim-treesitter/nvim-treesitter", version = "main" },
     "https://github.com/nvim-treesitter/nvim-treesitter-context",
 }
-require("nvim-treesitter").install { "lua", "cpp", "python", "go", "zig", "ocaml", "bash" }
+require("nvim-treesitter").install { "lua", "cpp", "python", "go", "zig", "ocaml", "bash", "html" }
 vim.api.nvim_create_autocmd("FileType", { callback = function() pcall(vim.treesitter.start) end })
 
 vim.g.quickfill = {
