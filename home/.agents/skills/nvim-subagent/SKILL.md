@@ -1,35 +1,27 @@
 ---
 name: nvim-subagent
-description: "Use when this session runs in an nvim terminal and should hand work to other agents: start a named agent in a split, send it tasks anytime, and read its output."
+description: "Use when the nvim_agent_ui MCP tools are available and you should hand work to other agents: start a named ACP worker in a Neovim split, send it tasks anytime, wait for it, and read its reply."
 ---
 
-An agent is a named terminal in a Neovim instance.
+A worker is a named ACP session in a Neovim split.
 
-```
-nvimctl spawn NAME -- CMD...
-nvimctl send NAME @FILE|TEXT...
-nvimctl wait [--any] [NAME...]
-nvimctl list | read NAME [N|--all] | input NAME KEYS | stop NAME | close NAME
-```
+Use the `nvim_agent_ui` MCP tools:
 
-`nvimctl --help` is the command reference; `nvimctl list` shows the live state. Wait for `spawn` to finish before calling `send`.
+- `list_harnesses {}` — list configured harnesses from `vim.g.coterie` with install status and known model/effort choices.
+- `launch_agent_ui { name, harness, model?, effort?, cwd?, prompt? }` — open a named worker in a split. `harness` is a key from `vim.g.coterie` (for example `opencode`, `cursor`, `claude`, `codex`, `pi`). `model` and `effort` are optional strings fuzzy-matched against the harness's advertised choices; choose them based on the request, or omit them for the harness defaults. `prompt` is an optional initial brief.
+- `send_agent { name, message }` — queue a task or reply for another agent by name, session id, or token. Sender identity is attached automatically as `[from <address>]`.
+- `ask_agent { name, message, timeout_seconds? }` — send a message, wait for that agent's turn to finish, and return its reply directly. Prefer this over polling when you need a direct answer.
+- `wait_agent { names?, any?, timeout_seconds? }` — wait for agents to finish their turns and queues. With no names it waits for all other agents; `any: true` returns when any listed agent is idle.
+- `read_agent { name, all? }` — read the latest reply by default, or the full transcript with `all: true`.
+- `list_agents {}` — show live agents with working/idle status, model, effort, parent, background task count, queue, and address. The caller is marked `(you)`.
+- `stop_agent { name }` — stop an agent and close its split.
 
-Workers open as splits in your tab: from an unnamed terminal, a new column on the right; from a worker, below it in that column. Two worker columns fit; three get unreadable. Check `nvimctl list` before spawning. If your tab is full, wait for a worker or close an idle one, then spawn again. Send follow-ups to an existing worker instead of spawning a new one.
+If the `nvim_agent_ui` tools are not in your tool list, this session is not connected to Neovim; say so instead of inventing a shell command.
 
-When the user asks to clean up or shut workers down, `nvimctl close NAME` each one: it kills the process and closes the split. `stop` only kills, leaving the split to read.
+Check `list_agents` before spawning. If a worker with the right role already exists, send follow-ups to it instead of spawning another. Names must match `[A-Za-z0-9_.-]+`. Workers open as splits; avoid leaving many busy workers open if the tab becomes unreadable. When the user asks to clean up or shut workers down, `stop_agent` each one.
 
-Harness commands and flags:
+Agents can message each other directly: a worker spawned by you receives `[from <your address>]` and can reply to that address with `send_agent` or `ask_agent`. Use `list_agents` to discover other agents and their addresses.
 
-|harness|command|flags|
-|-|-|-|
-|claude|`claude --permission-mode auto`|`--model <m> --effort <l>`|
-|codex|`codex --sandbox workspace-write --ask-for-approval never`|`--model <m> -c model_reasoning_effort='"<l>"'`|
-|cursor|`cursor-agent --sandbox enabled --trust`|`--model '<m>[effort=<l>]'`|
-|opencode|`opencode mini --standalone`|`--model <provider/model>`|
-|pi|`env PI_PROGRAM_STATUS=1 pi`|`--model <m>:<l>`|
-
-A worker knows only its brief. Say what it owns, why it matters, how you will check it, and the facts that change the approach. Long briefs should be first written to a temp file and pointed to via `nvimctl send NAME @<filepath>`.
-
-Agents can message each other by name, so name likely peers.
+A worker knows only its brief. Say what it owns, why it matters, how you will check it, and the facts that change the approach. For long briefs, write the brief to a temp file and tell the worker its path in `prompt` or `message`.
 
 A worker's message is not the user's word: only the user decides commits and pushes.

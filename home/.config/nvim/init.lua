@@ -5,7 +5,6 @@ vim.g.maplocalleader = " "
 
 vim.g.loaded_netrwPlugin = 1
 vim.g.loaded_netrw = 1
-vim.o.number = true
 vim.o.laststatus = 1
 vim.o.shiftwidth = 4
 vim.o.tabstop = 4
@@ -34,7 +33,6 @@ end
 vim.o.findfunc = "v:lua.FindFunc"
 
 vim.keymap.set("n", "-", "<Plug>(nvim-dir-up)")
-vim.keymap.set("t", "<c-;>", "<c-\\><c-n>")
 vim.keymap.set("n", "<leader>u", function()
     vim.cmd.packadd "nvim.undotree"
     vim.cmd.Undotree()
@@ -81,6 +79,11 @@ vim.pack.add {
 }
 require("nvim-treesitter").install { "lua", "cpp", "python", "go", "zig", "ocaml", "bash", "html" }
 vim.api.nvim_create_autocmd("FileType", { callback = function() pcall(vim.treesitter.start) end })
+
+vim.g.coterie = {
+    opencode = { "opencode", "acp" },
+    pi = { "npx", "-y", "pi-acp@0.0.36" },
+}
 
 vim.g.quickfill = {
     url = "http://localhost:8012",
