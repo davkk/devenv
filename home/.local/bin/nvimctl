@@ -190,7 +190,7 @@ spawn)
     me=$(my_name)
     pids=''
     [ -n "$me" ] || pids=$(caller_pids)
-    out=$(host_call spawn "$PWD" "$pids" "$me" "$name" "$MAX" "$@") || exit 1
+    out=$(host_call spawn "$PWD" "$pids" "$me" "$name" "$MAX" "${NVIMCTL_ANCHOR:-}" "$@") || exit 1
     if [ "$out" = "already running" ]; then
         echo "already running"
         exit 0

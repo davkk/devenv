@@ -270,7 +270,8 @@ end
 function M.spawn(a)
     local cwd, pids, from, name = a[1], a[2], a[3], a[4]
     local max = tonumber(a[5]) or 6
-    local argv = vim.list_slice(a, 6)
+    local requested_anchor = tonumber(a[6])
+    local argv = vim.list_slice(a, 7)
     if #argv == 0 then error("spawn needs a command", 0) end
 
     local want = cmd_exe(argv)
@@ -286,7 +287,7 @@ function M.spawn(a)
     end
 
     local reuse = old and vim.fn.win_findbuf(old)[1] or nil
-    local anchor = caller_window(pids, from)
+    local anchor = requested_anchor or caller_window(pids, from)
     if anchor <= 0 or not vim.api.nvim_win_is_valid(anchor) then anchor = vim.api.nvim_get_current_win() end
     local tab = vim.api.nvim_win_get_tabpage(anchor)
     local buf = vim.api.nvim_create_buf(false, true)
@@ -307,7 +308,11 @@ function M.spawn(a)
         end
         if target == 0 then target = anchor end
         local ok, w = pcall(vim.api.nvim_open_win, buf, false, { split = dir, win = target })
-        if ok then win = w end
+        if not ok then
+            vim.api.nvim_buf_delete(buf, { force = true })
+            error("cannot open worker split: " .. tostring(w), 0)
+        end
+        win = w
     end
     vim.b[buf].nvimctl_tab = tab
     watch(buf)
@@ -326,19 +331,14 @@ function M.spawn(a)
         end,
     }
     local function start() return vim.fn.jobstart(argv, opts) end
-    local ok, job
-    if win then
-        ok, job = pcall(vim.api.nvim_win_call, win, start)
-    else
-        ok, job = pcall(vim.api.nvim_buf_call, buf, start)
-    end
+    local ok, job = pcall(vim.api.nvim_win_call, win, start)
     if not ok or not job or job <= 0 then
         if reuse and vim.api.nvim_win_is_valid(reuse) then vim.api.nvim_win_set_buf(reuse, old) end
         pcall(vim.api.nvim_buf_delete, buf, { force = true })
         error("cannot start: " .. table.concat(argv, " "), 0)
     end
     if old then pcall(vim.api.nvim_buf_delete, old, { force = true }) end
-    if win then pcall(vim.api.nvim_win_set_cursor, win, { vim.api.nvim_buf_line_count(buf), 0 }) end
+    pcall(vim.api.nvim_win_set_cursor, win, { vim.api.nvim_buf_line_count(buf), 0 })
     return tostring(buf)
 end
 
