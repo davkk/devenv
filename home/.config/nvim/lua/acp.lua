@@ -59,6 +59,7 @@ local function new_session(on_wipe, on_sessions)
         turn_seq = 0,
         plan_block = nil,
         config_options = {},
+        slash_items = {},
         config_seq = 0,
         modes = nil,
         loading = false,
@@ -639,6 +640,24 @@ local function new_session(on_wipe, on_sessions)
         return text
     end
 
+    local function slash_completion_items(commands)
+        local items = {}
+        for _, command in ipairs(type(commands) == "table" and commands or {}) do
+            if type(command) == "table" and (command.type == nil or command.type == "command")
+                and type(command.name) == "string" and command.name:match("^[^/%s%c]+$") then
+                local description = type(command.description) == "string" and command.description or ""
+                local hint = type(command.input) == "table" and type(command.input.hint) == "string"
+                    and command.input.hint or ""
+                items[#items + 1] = {
+                    word = "/" .. command.name,
+                    menu = one_line(hint ~= "" and hint or description, 80),
+                    info = description,
+                }
+            end
+        end
+        return items
+    end
+
     local function scalar_text(value)
         if type(value) == "string" or type(value) == "number" then return tostring(value) end
         if type(value) == "table" then
@@ -942,6 +961,10 @@ local function new_session(on_wipe, on_sessions)
         elseif kind == "session_info_update" then
             state.session_title = update.title
             M.schedule_render()
+        elseif kind == "available_commands_update" then
+            if type(update.availableCommands) == "table" then
+                state.slash_items = slash_completion_items(update.availableCommands)
+            end
         elseif kind == "config_option_update" then
             if type(update.configOptions) == "table" then
                 state.config_options = update.configOptions
@@ -1196,9 +1219,36 @@ local function new_session(on_wipe, on_sessions)
         vim.bo[buf].bufhidden = "hide"
         vim.bo[buf].swapfile = false
         vim.bo[buf].filetype = "markdown"
+        vim.bo[buf].autocomplete = false
+        local function slash_start()
+            if not draft_has_cursor(buf) then return -3 end
+            local col = vim.api.nvim_win_get_cursor(0)[2]
+            local line = vim.api.nvim_get_current_line()
+            if line:sub(col + 1, col + 1):match("%S") then return -3 end
+            local before = line:sub(1, col)
+            local start = before:match("^()/[^/%s]*$") or before:match("%s()/[^/%s]*$")
+            return start and start - 1 or -3
+        end
+        vim.bo[buf].completefunc = function(findstart, base)
+            if findstart == 1 then return slash_start() end
+            local items = state.slash_items
+            if base ~= "" then
+                if vim.list_contains(vim.opt_local.completeopt:get(), "fuzzy") then
+                    items = vim.fn.matchfuzzy(items, base, { key = "word", matchseq = 1 })
+                else
+                    items = vim.tbl_filter(function(item) return vim.startswith(item.word, base) end, items)
+                end
+            end
+            return { words = items, refresh = "always" }
+        end
         vim.api.nvim_buf_set_name(buf, ("acp://%d"):format(buf))
         local opts = { buffer = buf, nowait = true, silent = true }
         local expr = vim.tbl_extend("force", opts, { expr = true })
+        vim.keymap.set("i", "<C-n>", function()
+            -- User completion can replace the whole slash token, including punctuation.
+            local start = vim.fn.complete_info({ "mode" }).mode == "" and slash_start() >= 0
+            vim.api.nvim_feedkeys(vim.keycode(start and "<C-x><C-u>" or "<C-n>"), "in", false)
+        end, vim.tbl_extend("force", opts, { desc = "acp: complete slash command or advance completion" }))
         local function in_draft() return draft_has_cursor(buf) end
         local function edit_at_cursor()
             local queued = queued_at_cursor()
@@ -1246,9 +1296,15 @@ local function new_session(on_wipe, on_sessions)
             end
         end, vim.tbl_extend("force", opts, { desc = "acp: undo a draft edit, recall a queued message, or rewind a sent prompt" }))
         vim.keymap.set({ "n", "i" }, "<Plug>(acp-send)", submit_prompt, opts)
-        vim.keymap.set({ "n", "i" }, "<CR>", function()
+        vim.keymap.set("n", "<CR>", function()
             return in_draft() and "<Plug>(acp-send)" or "<CR>"
         end, vim.tbl_extend("force", expr, { desc = "acp: send draft or press Enter" }))
+        vim.keymap.set("i", "<CR>", function()
+            if vim.fn.pumvisible() == 1 then
+                return vim.fn.complete_info({ "selected" }).selected < 0 and "<C-n><C-y>" or "<C-y>"
+            end
+            return in_draft() and "<Plug>(acp-send)" or "<CR>"
+        end, vim.tbl_extend("force", expr, { desc = "acp: accept completion or send draft" }))
         vim.keymap.set({ "n", "i" }, "<Plug>(acp-paste-image)", function() M.paste_image() end, opts)
         vim.keymap.set({ "n", "i" }, "<Plug>(acp-paste-clipboard)", function() M.paste_clipboard() end, opts)
         vim.keymap.set({ "n", "i" }, "<C-v>", function()
@@ -2144,6 +2200,7 @@ local function new_session(on_wipe, on_sessions)
                 state.session_title = type(info.title) == "string" and info.title or nil
                 result = type(result) == "table" and result or {}
                 state.config_options = result.configOptions or state.config_options
+                state.slash_items = slash_completion_items(result.availableCommands)
                 state.modes = result.modes or state.modes
                 state.plan_block = nil
                 state.tools = {}
@@ -2235,6 +2292,7 @@ local function new_session(on_wipe, on_sessions)
         state.tools = {}
         state.plan_block = nil
         state.config_options = {}
+        state.slash_items = {}
         state.config_seq = 0
         state.modes = nil
         state.attachments = {}
@@ -2287,6 +2345,9 @@ local function new_session(on_wipe, on_sessions)
             end
             result = type(result) == "table" and result or {}
             if type(result.configOptions) == "table" then state.config_options = result.configOptions end
+            if type(result.availableCommands) == "table" then
+                state.slash_items = slash_completion_items(result.availableCommands)
+            end
             if result.modes ~= nil then state.modes = result.modes end
             state.status = "ready"
             if method == "session/resume" and #state.blocks == 0 then
@@ -2323,6 +2384,7 @@ local function new_session(on_wipe, on_sessions)
         state.agent_capabilities = nil
         clear_all_images()
         state.config_options = {}
+        state.slash_items = {}
         state.config_seq = 0
         state.modes = nil
         state.attachments = {}
@@ -2451,6 +2513,7 @@ local function new_session(on_wipe, on_sessions)
                 end
                 state.session_id = result2 and result2.sessionId
                 state.config_options = (result2 and result2.configOptions) or {}
+                state.slash_items = slash_completion_items(result2 and result2.availableCommands)
                 state.modes = result2 and result2.modes or nil
                 state.status = "ready"
                 M.schedule_render()
