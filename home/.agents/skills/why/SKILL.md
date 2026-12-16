@@ -24,7 +24,7 @@ The sources, roughly cheapest first:
 - Long-form docs: specs, ADRs, READMEs, `docs/`, notes the repo points to.
 - Error tracking and incidents, when the code looks like a fix.
 
-Search the ones the question needs. When several need deep reading, hand each to a read-only worker through the nvim-subagent skill and give each the anchor, so you keep only their findings. Workers do not write anything. Record a source you skipped and why, so a null result is not mistaken for a search.
+Search the ones the question needs. When several need deep reading, hand each to a read-only worker through the nvim-agent skill and give each the anchor, so you keep only their findings. Workers do not write anything. Record a source you skipped and why, so a null result is not mistaken for a search.
 
 Do not treat the latest commit as the reason; the current shape often comes from several earlier decisions.
 

@@ -25,7 +25,7 @@ Edit only the verification skill's own directory. This includes its `SKILL.md`, 
 
 1. Clean the index. Read the feature map README. List its sibling files. Fix missing, extra, duplicate, or dead entries. Keep this step light. Do not generate an inventory.
 
-2. Run the source wave. Use the nvim-subagent skill. Start one read-only worker per feature file. Run the workers at the same time. Each worker explains how the feature works from source. Each worker flags likely drift with citations. Each worker returns one short live-verification recipe. Workers do not drive the app. Workers do not edit files. Each worker returns a feature summary, source entry points, likely drift or none, and one recipe.
+2. Run the source wave. Use the nvim-agent skill. Start one read-only worker per feature file. Run the workers at the same time. Each worker explains how the feature works from source. Each worker flags likely drift with citations. Each worker returns one short live-verification recipe. Workers do not drive the app. Workers do not edit files. Each worker returns a feature summary, source entry points, likely drift or none, and one recipe.
 
 3. Reconcile the results. Make sure that every feature file has a summary. Merge overlapping recipes into as few app states as practical. Inspect a few cited drift claims. Do not re-prove clean claims. Sweep recent changes for user-facing surfaces missing from the map. Require a concrete source path before you call a surface missing.
 
