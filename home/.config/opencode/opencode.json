@@ -5,10 +5,10 @@
         "*": "allow"
     },
     "experimental": {
-        "subagent_depth": 0
+        "subagent_depth": 1
     },
     "agents": {
-        "general": { "disabled": true },
+        "general": { "disabled": false },
         "explore": { "disabled": true }
     },
     "provider": {
