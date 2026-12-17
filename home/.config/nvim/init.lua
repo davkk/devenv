@@ -82,7 +82,10 @@ vim.api.nvim_create_autocmd("FileType", { callback = function() pcall(vim.treesi
 
 vim.g.coterie = {
     opencode = { "opencode", "acp" },
-    cursor = { "cursor-agent", "acp" },
+    cursor = {
+        cmd = { "agent", "acp" },
+        client_meta = { parameterizedModelPicker = true },
+    },
     claude = { "npx", "-y", "@agentclientprotocol/claude-agent-acp" },
     codex = { "npx", "-y", "@agentclientprotocol/codex-acp" },
     pi = { "npx", "-y", "pi-acp@0.0.36" },
