@@ -10,7 +10,7 @@ Do not write or run tests when not asked for it.
 
 ## Delegating tasks to subagents
 
-Prefer delegation of tasks through my `nvim-agent` skill over builtin feature of the harness you are running in.
+For one-off exploration or research, use the harness's built-in subagent.
 
 ## English corrections
 

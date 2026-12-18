@@ -35,7 +35,7 @@ Each finding goes into the comment. Anchor inline comments to the line, but neve
 
 Drive the real app to see the change live. How to launch, drive, capture evidence, and clean up comes from the repo's verification skill (`verify-*` in its skills folder). If the repo has none, tell the user and ask: create one first with the `create-verification-skill` skill, or drive ad hoc this time following the same steps that skill describes.
 
-Delegate the drive with the `nvim-agent` skill to a cheap agent (go higher if it misreads screens). Its brief points at the verification skill and adds what is specific to this review:
+Delegate the drive to a cheap agent (go higher if it misreads screens). Its brief points at the verification skill and adds what is specific to this review:
 - The PR's steps, then edge cases.
 - A screenshot after every step in `shots/`, with the visual oddities in each. Shoot new screens in both themes if the app has them.
 - `report.md` at the end, and everything it started stopped.
