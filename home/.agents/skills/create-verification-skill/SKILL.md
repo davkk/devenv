@@ -1,5 +1,6 @@
 ---
 name: create-verification-skill
+disable-model-invocation: true
 description: "Use when a repo has no scripted way to prove that user-facing behavior works. Use when the user asks for a verification skill, a control skill for this repo, or an end-to-end setup that proves the app works. Generates a project-local skill that launches the real app, drives it as a user does, and captures evidence for any language, framework, or platform."
 ---
 

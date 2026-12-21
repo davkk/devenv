@@ -1,5 +1,6 @@
 ---
 name: no-comments
+disable-model-invocation: true
 description: Use when you want comments cleaned up. Delete every comment that states no fact the code doesn't already tell you. Put only comments citing unchecked facts on a quickfix list. Flag code that needs reshaping instead of prose.
 ---
 

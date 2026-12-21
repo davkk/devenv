@@ -1,5 +1,6 @@
 ---
 name: review-pr
+disable-model-invocation: true
 description: "Use when the user asks to review a teammate's GitHub PR, for example \"review PR #N\" or \"review X's PR\". Reads the diff, drives the real app with an agent, reports in chat, and drafts the PR comment. Also use to re-check a PR after fixes land."
 ---
 

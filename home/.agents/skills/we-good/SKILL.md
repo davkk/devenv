@@ -1,5 +1,6 @@
 ---
 name: we-good
+disable-model-invocation: true
 description: Use when the user asks "are we good", after a long session, or before new work on the same task. Compares the discussion record with the current codebase. Reports what the user does not know, what the user is wrong about, and what is not yet agreed. Aligns interactively on open points.
 ---
 

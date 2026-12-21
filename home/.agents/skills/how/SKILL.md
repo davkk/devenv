@@ -1,5 +1,6 @@
 ---
 name: how
+disable-model-invocation: true
 description: Use for "how does X work", code walkthroughs before changing something, and placement questions. Use it for ownership and layering questions. Explains subsystem architecture, runtime flow, and onboarding mental models. Use why for motivation.
 ---
 

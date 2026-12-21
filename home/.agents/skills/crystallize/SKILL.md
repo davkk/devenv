@@ -1,5 +1,6 @@
 ---
 name: crystallize
+disable-model-invocation: true
 description: "Use when the user is looping on options and wants one clear idea. Asks one question at a time, checks each claim against evidence, then writes a short crystal."
 ---
 

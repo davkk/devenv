@@ -1,5 +1,6 @@
 ---
 name: reframe
+disable-model-invocation: true
 description: "Teach the expert words for what the operator builds. Borrow words from neighboring fields that solved the same problem. Rewrite their description with those words. Use for /reframe."
 ---
 

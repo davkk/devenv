@@ -1,5 +1,6 @@
 ---
 name: maintain-verification-skill
+disable-model-invocation: true
 description: Use for a periodic pass that keeps a verification skill and its feature map current. Use for /maintain-verification-skill or when the user asks to audit the verify skill.
 ---
 

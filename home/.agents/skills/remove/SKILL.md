@@ -1,5 +1,6 @@
 ---
 name: remove
+disable-model-invocation: true
 description: "Use when asked to remove, delete, drop, or strip something from code, docs, configuration, or any file. Remove it fully and leave no residue at the site."
 ---
 

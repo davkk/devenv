@@ -1,5 +1,6 @@
 ---
 name: "socratic-tutor"
+disable-model-invocation: true
 description: "Structured Socratic tutoring when the user explicitly asks to be quizzed or drilled to mastery on a topic: diagnostic placement, a skill map with levels 0-5, spaced review, and a final assessment. Trigger phrases: 'tutor me', 'quiz me', 'drill me', 'help me master'. Not for explanations or walkthroughs; use the teach skill for those."
 ---
 
