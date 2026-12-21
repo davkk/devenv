@@ -1,0 +1,5 @@
+AGENTS.md .claude/CLAUDE.md
+AGENTS.md .codex/AGENTS.md
+AGENTS.md .cursor/rules/devenv-global.mdc
+AGENTS.md .pi/agent/AGENTS.md
+skills .claude/skills

@@ -6,7 +6,8 @@ mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}"
 mkdir -p "${XDG_DATA_HOME:-$HOME/.local/share}/fonts"
 
 cd "$DEV_ENV"
-skills_source="$PWD/home/.agents/skills"
+agents_source="$PWD/home/.agents"
+skills_source="$agents_source/skills"
 skills_target="$HOME/.agents/skills"
 
 legacy_skills=()
@@ -30,13 +31,22 @@ for target in "${legacy_skills[@]+"${legacy_skills[@]}"}"; do
 done
 
 mkdir -p "$skills_target"
-stow -v --dir="${skills_source%/*}" --target="$skills_target" skills
+stow -v --dir="$agents_source" --target="$skills_target" skills
 
-mkdir -p "$HOME/.claude" "$HOME/.codex" "$HOME/.cursor/rules"
-rm -rf "$HOME/.claude/skills"
-ln -sfn "$HOME/.agents/skills" "$HOME/.claude/skills"
-ln -sfn "$HOME/.agents/AGENTS.md" "$HOME/.claude/CLAUDE.md"
-ln -sfn "$HOME/.agents/AGENTS.md" "$HOME/.codex/AGENTS.md"
-ln -sfn "$HOME/.agents/AGENTS.md" "$HOME/.cursor/rules/devenv-global.mdc"
+while read -r entry path; do
+    source="$agents_source/$entry"
+    target="$HOME/$path"
+    if [[ "$target" -ef "$source" ]]; then
+        continue
+    fi
+    if [[ -L "$target" && "$(readlink "$target")" == "$HOME/.agents/$entry" ]]; then
+        ln -sfn "$source" "$target"
+    elif [[ -e "$target" || -L "$target" ]]; then
+        echo "Keeping existing $target" >&2
+    else
+        mkdir -p "${target%/*}"
+        ln -s "$source" "$target"
+    fi
+done < "$agents_source/links"
 
 echo "Dotfiles setup complete!"
