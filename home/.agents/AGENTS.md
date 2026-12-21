@@ -8,9 +8,7 @@ Do not agree with me by default. Act as a critical thinking partner. Challenge m
 
 Do not write or run tests when not asked for it.
 
-## Delegating tasks to subagents
-
-For one-off exploration or research, use the harness's built-in subagent.
+Explore evolving goals with me. Surface findings that change the trade-offs. Once the goal is clear, work independently. Keep work here unless an independent investigation, review or parallel task justifies a handoff. Tell me what you delegated and what came back.
 
 ## English corrections
 

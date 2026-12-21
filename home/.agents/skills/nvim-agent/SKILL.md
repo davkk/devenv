@@ -5,12 +5,12 @@ description: Starts named ACP agents in Neovim splits and exchanges tasks and re
 
 ## Choosing a worker
 
-Keep work in the current conversation when you already have the context and a handoff would duplicate the investigation. Delegate when a worker can take an independent piece off your critical path or read a separate body of material and return the evidence you need. Split work by the context each question needs.
+When a handoff is worthwhile, choose a worker based on the context it needs.
 
-- **One-off exploration or research spike:** Use the harness's built-in subagent when one report will finish the assignment. For example, ask which released clients depend on an API while you inspect the proposed change.
-- **Ongoing collaboration:** Open or reuse a named Neovim split when you expect to work with the same agent across turns. For example, a coworker investigating a restart bug can collect a trace, discuss it with you, and follow the lead you choose together. Keep the split open between assignments while that collaboration continues.
+- Use a built-in subagent for a bounded question that one report can answer. Give it a descriptive task name and a clear brief. Continue independent work while it runs.
+- Open or reuse a named Neovim split when direct conversation or retained context will help with follow-ups. For example, a coworker can collect a trace, discuss it with you and investigate the lead you choose together. Keep the split available while the collaboration continues.
 
-An evolving design conversation can stay with the user while a worker answers a bounded question. If a finding changes the goal or exposes a trade-off only the user can settle, bring it back to them.
+Prefer a fast, economical model for straightforward, easy-to-check work. Use a stronger model when the reasoning is difficult or mistakes would be hard to catch. Favor low latency during live discussion.
 
 ## Working with a Neovim worker
 
