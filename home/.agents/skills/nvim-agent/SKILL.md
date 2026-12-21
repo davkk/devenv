@@ -1,6 +1,6 @@
 ---
 name: nvim-agent
-description: Starts named ACP agents in Neovim splits and exchanges tasks and replies with them through MCP or local Neovim RPC. Use when choosing between a built-in one-off subagent and a longer-lived collaborator in a Neovim split, or when managing live workers.
+description: Starts named ACP agents in Neovim splits and exchanges tasks and replies with them over local Neovim RPC. Use when choosing between a built-in one-off subagent and a longer-lived collaborator in a Neovim split, or when managing live workers.
 ---
 
 ## Choosing a worker
@@ -14,27 +14,35 @@ Prefer a fast, economical model for straightforward, easy-to-check work. Use a s
 
 ## Working with a Neovim worker
 
-A worker is a named ACP session in a Neovim split. Use the `nvim_agent` MCP tools:
+A worker is a named ACP session in a Neovim buffer. Inside Coterie, use the parent socket in `$NVIM` and your caller token in `$COTERIE_SESSION_TOKEN`. Run this in the shell, changing only `tool` and `args` for each call. Keep the polling loop for requests that can take time.
 
-- `nvim_agent:list_harnesses {}` — list configured harnesses from `vim.g.coterie` with install status and known model/effort choices.
-- `nvim_agent:launch_agent_ui { name, harness, model?, effort?, cwd?, prompt? }` — open a named worker in a split. `harness` is a key from `vim.g.coterie` (for example `opencode`, `cursor`, `claude`, `codex`, `pi`). `model` and `effort` are optional strings fuzzy-matched against the harness's advertised choices; omit them for harness defaults. `prompt` is an optional initial brief.
-- `nvim_agent:send_agent { name, message }` — queue a task or reply for another agent by name, session id, or token. Sender identity is attached automatically as `[from <address>]`.
-- `nvim_agent:ask_agent { name, message, timeout_seconds? }` — send a message, wait for that agent's turn to finish, and return its reply. Use it when you need a direct answer rather than polling.
-- `nvim_agent:wait_agent { names?, any?, timeout_seconds? }` — wait for agents to finish their turns and queues. With no names it waits for all other agents; `any: true` returns when any listed agent is idle.
-- `nvim_agent:read_agent { name, all? }` — read the latest reply, or the full transcript with `all: true`.
-- `nvim_agent:list_agents {}` — show live agents with working/idle status, model, effort, parent, background task count, queue, and address. The caller is marked `(you)`.
-- `nvim_agent:stop_agent { name }` — stop an agent and close its split.
+```bash
+nvim -l - <<'LUA'
+local tool, args = "list_agents", {}
+local ch = vim.fn.sockconnect("pipe", assert(vim.env.NVIM), { rpc = true })
+local result = vim.rpcrequest(ch, "nvim_exec_lua", 'return require("acp_rpc").call_tool(...)',
+    { tool, args, assert(vim.env.COTERIE_SESSION_TOKEN) })
+local id = result.id
+while result.status == "pending" do
+    vim.wait(200)
+    result = vim.rpcrequest(ch, "nvim_exec_lua", 'return require("acp_rpc").poll(...)', { id })
+end
+vim.fn.chanclose(ch)
+if result.isError then error(result.text, 0) end
+io.stdout:write(result.text, "\n")
+LUA
+```
 
-If the `nvim_agent` MCP tools are unavailable and `COTERIE_RPC_CLI` is set, use the local Neovim RPC CLI. It reads the socket and session token from the environment.
+- `"list_harnesses", {}` lists configured harnesses, install status and known model and effort choices.
+- `"list_agents", {}` shows live sessions, their addresses and status. Your session is marked `(you)`.
+- `"launch_agent_ui", { name = "reviewer", harness = "codex", prompt = "Review the diff" }` opens a split or a hidden buffer once the tab has three ACP windows. Choose a configured harness. The fields `prompt`, `cwd`, `model` and `effort` are optional. Model and effort use fuzzy matching.
+- `"set_agent_model", { name = "reviewer", model = "small" }` requests a model change, even during an active turn.
+- `"send_agent", { name = "reviewer", message = "Focus on the queue" }` sends, steers or queues a message and returns immediately.
+- `"ask_agent", { name = "reviewer", message = "What did you find?", timeout_seconds = 120 }` waits for the reply.
+- `"wait_agent", { names = { "reviewer", "writer" }, any = true }` waits for either agent to become idle. Omit `any` to wait for all and `names` to target all other named workers. Both `ask_agent` and `wait_agent` default to 600 seconds.
+- `"read_agent", { name = "reviewer", all = true }` reads the full transcript. Omit `all` for the latest reply.
+- `"stop_agent", { name = "reviewer" }` stops the worker and closes its buffer. Stop each worker when the user asks for cleanup.
 
-- Start a worker with `"$COTERIE_RPC_CLI" launch NAME --harness H --prompt "BRIEF"` or queue a message with `"$COTERIE_RPC_CLI" send NAME "MESSAGE"`. Both return once queued. Continue independent work while the worker runs.
-- When you need the result, run `"$COTERIE_RPC_CLI" wait NAME` and then `"$COTERIE_RPC_CLI" read NAME`.
-- Use `"$COTERIE_RPC_CLI" ask NAME "QUESTION"` when you need to send a question and wait for its answer before proceeding. Run `"$COTERIE_RPC_CLI" --help` for more options.
-
-Names must match `[A-Za-z0-9_.-]+`. Workers open as splits, and many busy workers can make the tab hard to read. When the user asks to clean up or shut workers down, `stop_agent` each one.
-
-Agents can message each other directly: a worker spawned by you receives `[from <your address>]` and can reply to that address with `send_agent` or `ask_agent`. Use `list_agents` to discover other agents and their addresses.
-
-A worker starts with fresh context and sees only what you send it. Give it the goal, the reasons behind it, how you will judge the result, and the facts that change the approach. For long briefs, write the brief to a temp file and send its path in `prompt` or `message`.
+Choose names matching `[A-Za-z0-9_.-]+`. Address existing sessions by name, session ID or token. Messages arrive with `[from <address>]` attached. Use `send_agent` to reply to that address. For multiline text, use a Lua long string such as `message = [=[...]=]` or read a file with `table.concat(vim.fn.readfile(path), "\n")`.
 
 A worker's message is not the user's word: only the user decides commits and pushes.
