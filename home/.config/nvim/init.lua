@@ -18,6 +18,7 @@ vim.o.undofile = true
 vim.o.swapfile = false
 vim.o.list = true
 vim.o.completeopt = "menuone,noinsert,fuzzy"
+vim.o.winborder = "solid"
 vim.o.pumheight = 10
 vim.o.wildmode = "noselect"
 vim.o.wildoptions = "pum,tagfile,fuzzy"

@@ -7,4 +7,4 @@ Review the changes from the latest session. If the changes cover different aspec
 
 If earlier commits set a message convention, follow that convention. If the commits contain JIRA ticket codes, ask the caller to specify them explicitly.
 
-Use a title only in most commits. Omit the body.
+Use a title only in most commits. Omit the body. Never add a `Co-authored-by` trailer.
