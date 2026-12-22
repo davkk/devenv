@@ -71,8 +71,8 @@ vim.api.nvim_set_hl(0, "Normal", { bg = "none", ctermbg = "none", update = true 
 vim.api.nvim_set_hl(0, "DiffAdd", { fg = "none", ctermfg = "none", update = true })
 vim.api.nvim_set_hl(0, "DiffText", { fg = "none", ctermfg = "none", update = true })
 vim.api.nvim_set_hl(0, "DiffChange", { fg = "none", ctermfg = "none", update = true })
-require("vim._core.ui2").enable()
 vim.api.nvim_set_hl(0, "QuickFixLine", { link = "Pmenu" })
+require("vim._core.ui2").enable()
 
 vim.pack.add {
     { src = "https://github.com/nvim-treesitter/nvim-treesitter", version = "main" },
@@ -82,7 +82,109 @@ require("nvim-treesitter").install { "lua", "cpp", "python", "go", "zig", "ocaml
 vim.api.nvim_create_autocmd("FileType", { callback = function() pcall(vim.treesitter.start) end })
 
 vim.g.coterie = {
-    opencode = { "opencode", "acp" },
+    opencode = {
+        cmd = { "opencode", "acp" },
+        client_meta = { ["opencode/child-session-updates"] = true },
+        rewind = function(ctx, finish)
+            local function call(op, args, data, cb)
+                local argv = { ctx.cmd[1], "api", "--standalone", op, "--param", "sessionID=" .. ctx.session_id }
+                vim.list_extend(argv, args or {})
+                if data then vim.list_extend(argv, { "--data", vim.json.encode(data) }) end
+                vim.system(
+                    argv,
+                    { cwd = ctx.cwd, text = true, timeout = 15000 },
+                    vim.schedule_wrap(function(result)
+                        if result.code ~= 0 then
+                            local stderr = vim.trim(result.stderr or "")
+                            cb(stderr ~= "" and stderr or "could not update agent history")
+                            return
+                        end
+                        local out = vim.trim(result.stdout or "")
+                        if out == "" or out == "null" then return cb(nil, nil) end
+                        local ok, decoded = pcall(vim.json.decode, out)
+                        if not ok or type(decoded) ~= "table" then return cb "invalid agent response" end
+                        cb(nil, decoded)
+                    end)
+                )
+            end
+
+            local prompts = ctx.prompts or {}
+            local messages = {}
+
+            local function strip_handoff_prefix(text)
+                if text:sub(1, 15) ~= "Context handoff" then return nil end
+                local marker = "\nEnd of handoff. Continue with the user's message below.\n\n"
+                local at = text:find(marker, 1, true)
+                if not at then return nil end
+                local rest = text:sub(at + #marker)
+                if rest:sub(1, 1) == "\n" then rest = rest:sub(2) end
+                return rest
+            end
+
+            local function group_end(start, text)
+                local joined
+                for k = start, #prompts do
+                    local prompt = type(prompts[k]) == "string" and prompts[k] or ""
+                    joined = k == start and prompt or (joined .. "\n" .. prompt)
+                    if joined == text then return k end
+                    if #joined > #text then return nil end
+                end
+            end
+
+            local function page(cursor)
+                local args = { "--param", "type=user", "--param", "limit=200" }
+                if type(cursor) == "string" and cursor ~= "" then
+                    vim.list_extend(args, { "--param", "cursor=" .. cursor })
+                else
+                    vim.list_extend(args, { "--param", "order=asc" })
+                end
+                call("session.message.list", args, nil, function(err, res)
+                    if err then return finish(err) end
+                    if type(res) ~= "table" or type(res.data) ~= "table" then return finish "invalid agent response" end
+                    vim.list_extend(messages, res.data)
+                    -- JSON null decodes to vim.NIL, which is truthy; only follow real cursors.
+                    local next_cursor = type(res.cursor) == "table" and res.cursor.next or nil
+                    if type(next_cursor) == "string" and next_cursor ~= "" then return page(next_cursor) end
+                    local boundary
+                    local pos = 1
+                    for index, message in ipairs(messages) do
+                        if message.type ~= "user" or type(message.id) ~= "string" or message.id == "" then
+                            return finish "agent history no longer matches this transcript"
+                        end
+                        local text = message.text
+                        if text == nil or text == vim.NIL then text = "" end
+                        if type(text) ~= "string" then
+                            return finish "agent history no longer matches this transcript"
+                        end
+                        local stop = group_end(pos, text)
+                        if not stop and index == 1 then
+                            local rest = strip_handoff_prefix(text)
+                            if rest then stop = group_end(pos, rest) end
+                        end
+                        if not stop then return finish "agent history no longer matches this transcript" end
+                        if ctx.ordinal and ctx.ordinal >= pos and ctx.ordinal <= stop then
+                            if ctx.ordinal ~= pos then
+                                return finish "cannot rewind a prompt the agent combined with an earlier one"
+                            end
+                            boundary = message.id
+                        end
+                        pos = stop + 1
+                    end
+                    if pos ~= #prompts + 1 or not boundary then
+                        return finish "agent history no longer matches this transcript"
+                    end
+                    call("session.revert.stage", nil, { messageID = boundary, files = false }, function(stage_err)
+                        if stage_err then return finish(stage_err) end
+                        call("session.revert.commit", nil, nil, function(commit_err)
+                            if not commit_err then return finish() end
+                            call("session.revert.clear", nil, nil, function() finish(commit_err) end)
+                        end)
+                    end)
+                end)
+            end
+            page()
+        end,
+    },
     cursor = {
         cmd = { "agent", "acp" },
         client_meta = { parameterizedModelPicker = true },
