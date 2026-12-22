@@ -4,10 +4,16 @@
         "*": "allow"
     },
     "experimental": {
-        "subagent_depth": 1
+        "subagent_depth": 9007199254740991
     },
     "agents": {
-        "general": { "disabled": false },
+        "general": {
+            "disabled": false,
+            "permission": {
+                "subagent": "allow",
+                "question": "allow"
+            }
+        },
         "explore": { "disabled": true }
     },
     "provider": {
