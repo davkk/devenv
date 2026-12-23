@@ -5,12 +5,29 @@ description: Starts named ACP agents in Neovim splits and exchanges tasks and re
 
 ## Choosing a worker
 
-When a handoff is worthwhile, choose a worker based on the context it needs.
+Delegation is optional. Hand off when a separate context or parallel work helps. Divide work by the context each part needs, not by fixed roles.
 
-- Use a built-in subagent for a bounded question that one report can answer. Give it a descriptive task name and a clear brief. Continue independent work while it runs.
+- Use a built-in subagent for a bounded question that one report can answer. Give it a descriptive task name. Continue independent work while it runs.
 - Open or reuse a named Neovim split when direct conversation or retained context will help with follow-ups. For example, a coworker can collect a trace, discuss it with you and investigate the lead you choose together. Keep the split available while the collaboration continues.
 
 Prefer a fast, economical model for straightforward, easy-to-check work. Use a stronger model when the reasoning is difficult or mistakes would be hard to catch. Favor low latency during live discussion.
+
+## Briefing a worker
+
+Give the goal and the reason for it. State any real time or token limit, and say whether to be quick or thorough. Ask the worker to report blockers, such as a missing file or failing tool. If work looks shallow, try a higher `effort` at launch before adding instructions.
+
+For delegated work, where the task is well defined:
+
+- Say what counts as done. Leave the method to the worker unless order or completeness matters.
+- Check the finished result against that. Send back specific failures and limit retries. Skip "double-check" instructions and reviews of every step.
+- If a worker stops early, name the kinds of stops to avoid, but keep required approvals.
+
+For collaboration, where the problem is still being found:
+
+- Start with the open question and what has been observed. Let the definition of done emerge.
+- Work in small steps and discuss each finding before choosing the next.
+- Ask what else could explain the observations, not only for evidence for the current hypothesis.
+- Let the problem and solution change together. Tell the user when the question changes, so they can steer.
 
 ## Working with a Neovim worker
 
