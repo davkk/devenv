@@ -187,7 +187,8 @@ vim.g.coterie = {
     },
     cursor = {
         cmd = { "agent", "acp" },
-        client_meta = { parameterizedModelPicker = true },
+        client_meta = { parameterizedModelPicker = true, subagents = vim.empty_dict() },
+        subagent_tool_id_path = { "_meta", "cursor", "toolCallId" },
     },
     claude = { "npx", "-y", "@agentclientprotocol/claude-agent-acp" },
     codex = { "npx", "-y", "@agentclientprotocol/codex-acp" },
