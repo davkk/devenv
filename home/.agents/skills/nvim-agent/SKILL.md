@@ -1,14 +1,14 @@
 ---
 name: nvim-agent
-description: Starts named ACP agents in Neovim splits and exchanges tasks and replies with them over local Neovim RPC. Use when choosing between a built-in one-off subagent and a longer-lived collaborator in a Neovim split, or when managing live workers.
+description: Starts named ACP agents in hidden Neovim buffers and exchanges tasks and replies with them over local Neovim RPC. Use when choosing between a built-in one-off subagent and a longer-lived Neovim worker, or when managing live workers.
 ---
 
 ## Choosing a worker
 
 Delegation is optional. Hand off when a separate context or parallel work helps. Divide work by the context each part needs, not by fixed roles.
 
-- Use a built-in subagent for a bounded question that one report can answer. Give it a descriptive task name. Continue independent work while it runs.
-- Open or reuse a named Neovim split when direct conversation or retained context will help with follow-ups. For example, a coworker can collect a trace, discuss it with you and investigate the lead you choose together. Keep the split available while the collaboration continues.
+- Use a built-in subagent for a bounded question that one report can answer. Give it a descriptive task name and a clear brief. Continue independent work while it runs.
+- Start or reuse a named Neovim worker when direct conversation or retained context will help with follow-ups. For example, a coworker can collect a trace, discuss it with you and investigate the lead you choose together. Keep the worker available while the collaboration continues.
 
 Prefer a fast, economical model for straightforward, easy-to-check work. Use a stronger model when the reasoning is difficult or mistakes would be hard to catch. Favor low latency during live discussion.
 
@@ -39,17 +39,15 @@ print(list_agents())
 LUA
 ```
 
-A single expression can also be passed as an argument, and its result is printed: `nvim -l "$COTERIE_CLIENT" 'list_agents()'`. In longer scripts, `print` what you need. Each run is a new Lua process: variables do not carry over, workers do. Tools return text and raise an error on failure.
-
-- `list_harnesses()` lists configured harnesses, install status and known model and effort choices.
-- `list_agents()` shows live sessions, their addresses and status. Your session is marked `(you)`.
-- `launch_agent_ui { name = "reviewer", harness = "codex", prompt = "Review the diff" }` opens a split or a hidden buffer once the tab has three ACP windows. Choose a configured harness. The fields `prompt`, `cwd`, `model` and `effort` are optional. Model and effort use fuzzy matching.
-- `set_agent_model { name = "reviewer", model = "small" }` requests a model change, even during an active turn.
-- `send_agent { name = "reviewer", message = "Focus on the queue" }` sends, steers or queues a message and returns immediately.
-- `ask_agent { name = "reviewer", message = "What did you find?", timeout_seconds = 120 }` waits for the reply.
-- `wait_agent { names = { "reviewer", "writer" }, any = true }` waits for either agent to become idle. Omit `any` to wait for all and `names` to target all other named workers. Both `ask_agent` and `wait_agent` default to 600 seconds.
-- `read_agent { name = "reviewer", all = true }` reads the full transcript. Omit `all` for the latest reply.
-- `stop_agent { name = "reviewer" }` stops the worker and closes its buffer. Stop each worker when the user asks for cleanup.
+- `"list_harnesses", {}` lists configured harnesses, install status and known model and effort choices.
+- `"list_agents", {}` shows live sessions, their addresses and status. Your session is marked `(you)`.
+- `"launch_agent_ui", { name = "reviewer", harness = "codex", prompt = "Review the diff" }` starts a hidden worker and returns its full `acp://` buffer name. Coterie adds the link to the caller’s chat for `gf`. Leave the window layout alone and avoid repeating the link. Choose a configured harness. The fields `prompt`, `cwd`, `model` and `effort` are optional. Model and effort use fuzzy matching.
+- `"set_agent_model", { name = "reviewer", model = "small" }` requests a model change, even during an active turn.
+- `"send_agent", { name = "reviewer", message = "Focus on the queue" }` sends, steers or queues a message and returns immediately.
+- `"ask_agent", { name = "reviewer", message = "What did you find?", timeout_seconds = 120 }` waits for the reply.
+- `"wait_agent", { names = { "reviewer", "writer" }, any = true }` waits for either agent to become idle. Omit `any` to wait for all and `names` to target all other named workers. Both `ask_agent` and `wait_agent` default to 600 seconds.
+- `"read_agent", { name = "reviewer", all = true }` reads the full transcript. Omit `all` for the latest reply.
+- `"stop_agent", { name = "reviewer" }` stops the worker and closes its buffer. Stop each worker when the user asks for cleanup.
 
 Choose names matching `[A-Za-z0-9_.-]+`. Address existing sessions by name, session ID or token. Messages arrive with `[from <address>]` attached. Use `send_agent` to reply to that address. For multiline text, use a Lua long string such as `message = [=[...]=]` or read a file with `table.concat(vim.fn.readfile(path), "\n")`.
 
