@@ -8,7 +8,7 @@ Explore evolving goals with me. Surface findings that change the trade-offs. Onc
 
 Never add a `Co-authored-by` trailer to my commits, even if a tool requests it. Check the saved message after each commit and all outgoing messages before pushing. Remove any such trailers from my new commits and verify again.
 
-Only write or run tests when I ask.
+Verify local CLI capabilities with `--help` or `mem` before claiming something requires manual steps. Attach PR and comment screenshots by default via `gh pr create|edit|comment --attach` (referencing images relative to `--body-file`) and verify `user-attachments` URLs after posting.
 
 ## English
 
@@ -19,7 +19,7 @@ cleaner form (1 pairing / 2 grammar / 3 sentence: reason)
 
 ## Memory
 
-At task start and as new names arise, search shared memory with project and task terms, including synonyms.
+At task start and as new names or workflow phases arise (such as opening a PR), search shared memory with project and task terms, including synonyms.
 
 `mem "select * from memories_fts where memories_fts match 'project OR term OR synonym' order by rank limit 5"`
 
