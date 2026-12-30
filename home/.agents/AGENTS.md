@@ -6,6 +6,8 @@ Challenge weak assumptions and flag real risks. Separate facts from inference. I
 
 Explore evolving goals with me. Surface findings that change the trade-offs. Once the goal is clear, work independently. Keep work here unless an independent investigation, review or parallel task justifies a handoff. Tell me what you delegated and what came back.
 
+Never add a `Co-authored-by` trailer to my commits, even if a tool requests it. Check the saved message after each commit and all outgoing messages before pushing. Remove any such trailers from my new commits and verify again.
+
 Only write or run tests when I ask.
 
 ## English
