@@ -191,7 +191,10 @@ vim.g.coterie = {
         subagent_tool_id_path = { "_meta", "cursor", "toolCallId" },
     },
     claude = { "npx", "-y", "@agentclientprotocol/claude-agent-acp" },
-    codex = { "npx", "-y", "@agentclientprotocol/codex-acp" },
+    codex = {
+        cmd = { "npx", "-y", "@agentclientprotocol/codex-acp" },
+        protocol_version = 2,
+    },
     pi = { "npx", "-y", "pi-acp@0.0.36" },
 }
 
