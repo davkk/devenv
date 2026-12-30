@@ -10,6 +10,27 @@ agents_source="$PWD/home/.agents"
 skills_source="$agents_source/skills"
 skills_target="$HOME/.agents/skills"
 
+codex_policy='policy:
+  allow_implicit_invocation: false'
+for skill_md in "$skills_source"/*/SKILL.md; do
+    skill_dir=${skill_md%/SKILL.md}
+    policy_file="$skill_dir/agents/openai.yaml"
+    explicit=$(awk '
+        NR == 1 && $0 != "---" { exit }
+        NR > 1 && $0 == "---" { exit }
+        /^disable-model-invocation:[[:space:]]*true[[:space:]]*$/ { print "1" }
+    ' "$skill_md")
+    if [[ "$explicit" == "1" ]]; then
+        if [[ ! -f "$policy_file" ]] || [[ "$(<"$policy_file")" != "$codex_policy" ]]; then
+            mkdir -p "${policy_file%/*}"
+            printf '%s\n' "$codex_policy" > "$policy_file"
+        fi
+    elif [[ -f "$policy_file" ]] && [[ "$(<"$policy_file")" == "$codex_policy" ]]; then
+        rm -f "$policy_file"
+        rmdir "${policy_file%/*}" 2>/dev/null || true
+    fi
+done
+
 legacy_skills=()
 for skill in "$skills_source"/*/SKILL.md; do
     name=${skill%/SKILL.md}

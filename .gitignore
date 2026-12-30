@@ -1,2 +1,3 @@
 devenv.conf
 .DS_Store
+home/.agents/skills/*/agents/openai.yaml
