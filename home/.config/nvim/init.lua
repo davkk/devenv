@@ -85,6 +85,10 @@ vim.g.coterie = {
     opencode = {
         cmd = { "opencode", "acp" },
         client_meta = { ["opencode/child-session-updates"] = true },
+        session_list_filter = function(session)
+            local meta = session._meta
+            return not (type(meta) == "table" and meta["opencode/child-session"] ~= nil)
+        end,
         rewind = function(ctx, finish)
             local function call(op, args, data, cb)
                 local argv = { ctx.cmd[1], "api", "--standalone", op, "--param", "sessionID=" .. ctx.session_id }
@@ -138,7 +142,7 @@ vim.g.coterie = {
     cursor = {
         cmd = { "agent", "acp" },
         client_meta = { parameterizedModelPicker = true, subagents = vim.empty_dict() },
-        subagent_tool_id_path = { "_meta", "cursor", "toolCallId" },
+        subagent_tool_call_id = { "_meta", "cursor", "toolCallId" },
     },
     claude = { "npx", "-y", "@agentclientprotocol/claude-agent-acp" },
     codex = {
