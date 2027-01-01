@@ -10,6 +10,7 @@ vim.o.shiftwidth = 4
 vim.o.tabstop = 4
 vim.o.splitright = true
 vim.o.splitbelow = true
+vim.o.splitkeep = "topline"
 vim.o.expandtab = true
 vim.o.smartcase = true
 vim.o.ignorecase = true
